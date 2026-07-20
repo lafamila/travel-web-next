@@ -1,13 +1,15 @@
 # Next.js — standalone output 기준, HEALTHCHECK 포함.
 # 주의: next.config 에 `output: 'standalone'` 필요. .env.build 는 빌드 시점 값 전달용 (원칙 7).
-FROM node:20-alpine AS build
+FROM node:24-alpine AS build
 WORKDIR /app
+ARG NEXT_PUBLIC_API_URL=/api
+ENV NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL}
 COPY package*.json ./
 RUN npm ci
 COPY . .
 RUN npm run build
 
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 ENV TZ=Asia/Seoul

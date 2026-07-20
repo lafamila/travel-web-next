@@ -1,13 +1,15 @@
 ---
-status: PREPARED
+status: COMPLETED
 summary: "beer-house의 travel UI를 독립 Next 앱으로 이관하고 travel-api session 기반 로그인·친구 공유 UX를 구현한다."
+completed_at: 2026-07-20
+completion_reason: "독립 Next 앱과 로그인·권한 신청·친구·공개 장소·후기 UX를 구현하고 Docker 실행까지 검증했다."
 ---
 
 # TRAVEL WEB SPLIT — travel-web-next execution plan
 
 Canonical orchestration plan:
 
-`../.idea/TRAVEL_WEB_SPLIT_PLAN.md`
+`../.idea/completed/TRAVEL_WEB_SPLIT_PLAN.md`
 
 ## Repo Responsibility
 `travel-web-next`는 독립 travel frontend를 소유한다. 기존 beer-house `/travel` UI를 가져오되, API 대상은 beer-house BFF가 아니라 `travel-api-fastapi` 직접 호출로 바꾼다. auth token/secret은 브라우저에 두지 않고 travel API의 HttpOnly session을 사용한다.

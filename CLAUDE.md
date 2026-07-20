@@ -38,7 +38,7 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 | 권한 분기 지점 | `visitor`는 사용 신청 UI. `user`는 장소/코스 작성. `admin`/`superadmin`은 Google Maps 링크 크롤링 사용 |
 | access denied 동작 | 접근 신청 안내와 `POST /api/session/service-application` 요청 흐름 표시 |
 | backend service credential | frontend에는 없음. `travel-api-fastapi`만 `account.search`, `permission.read` credential 보유 |
-| local/prod env vars | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `PORT` |
+| local/prod env vars | `NEXT_PUBLIC_API_URL`, `PORT` |
 | 비밀 노출 금지 보증 | client secret/service credential 은 프론트/브라우저/앱 번들에 절대 포함하지 않는다 |
 
 ## Project Direction
@@ -57,7 +57,7 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 - React 19
 - Tailwind CSS v4
 - TypeScript
-- maplibre-gl 또는 기존 travel 화면이 사용하던 지도 라이브러리
+- maplibre-gl + OpenFreeMap
 - lucide-react
 
 ## Structure
@@ -74,7 +74,6 @@ src/
 │   └── AuthContext.tsx
 └── lib/
     ├── api.ts
-    ├── auth.ts
     ├── constants.ts
     └── types.ts
 ```
