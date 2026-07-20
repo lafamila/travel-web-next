@@ -1,0 +1,106 @@
+# travel-web-next
+
+Next.js frontend for the standalone travel map service. This repo owns the travel UI that is being split out of `ted-yee-beer-house-web-next`.
+
+> 이 파일이 본 레포의 canonical 가이드입니다. `AGENTS.md` 는 Codex CLI 호환용 stub 입니다.
+
+- **Lifecycle**: DEPLOY
+- **Status**: draft
+- **Port**: 3043
+- **Auth**: via `travel-api-fastapi` session — serviceKey `travel`
+
+위 헤더 값은 루트 `.workspace-registry.yaml` 과 일치해야 한다 (`.scripts/check-workspace.sh` 가 검증).
+
+## 워크스페이스 대원칙 (canonical)
+
+이 레포는 `../CLAUDE.md` 의 **DEVELOPMENT PRINCIPLES** 섹션을 따른다. 핵심 재진술:
+
+1. **인증** — `auth-api-nest` 와 통합된 `travel-api-fastapi` session API 를 사용한다. 브라우저는 access token/refresh token/client secret/service credential 을 직접 저장하지 않는다.
+2. **기능 단위 커밋** — 한 기능이 계획-구현-검토를 통과하면 즉시 1개의 Conventional Commit. 여러 기능을 묶지 않는다.
+3. **Agent co-author 제외** — `Co-authored-by` trailer 를 추가하지 않는다.
+4. **계획 → 구현 → 검토** — 계획 단계에서 검토 통과 기준(어떤 테스트/명령이 통과해야 "done"인지)을 명시한다.
+5. **Docker 빌드 가능** — 실제 운영 배포 대상이다. 독립 배포를 위한 Dockerfile/env/deploy 문서 유지가 필수이며, root compose 앱 등록은 기본값이 아니다.
+6. **Cross-repo 영향 보고** — 다른 repo/공통 계약/env/deploy/문서에 영향이 있으면 orchestrator 에 보고하거나 `../.idea/TRAVEL_WEB_NEXT_CROSS_REPO_IMPACT_{YYYYMMDD}.md` handoff 를 남긴다.
+7. **사용자 결정 에스컬레이션** — 주요 사안은 임의 결정하지 않고 중단 후 orchestrator/사용자에게 전달한다.
+
+## Auth 결정표 (원칙 2)
+
+| 항목 | 결정 |
+|------|------|
+| `serviceKey` | `travel` |
+| 권한등급 정의 | `visitor`, `user`, `admin`, `superadmin` |
+| `visitor` (원칙 4 고정) | 접근/사용 신청 필요. 로그인은 가능하지만 protected travel UI/API 사용 불가 |
+| `superadmin` (원칙 4 고정) | auth `is_super_admin` 에서 lazy 부여되는 최고 권한. travel UI/API 전체 사용 가능 |
+| OIDC client 필요 여부 | frontend 직접 client 없음. `travel-api-fastapi`의 confidential OIDC client `travel-api` 사용 |
+| redirect/callback URI | local `http://localhost:8010/api/session/oidc/callback`; production `https://map.lafamila.xyz/api/session/oidc/callback` |
+| 로그인 시작/UX | `/login`에서 `POST /api/session/oidc/start` 호출 후 auth hosted login으로 이동 |
+| token/session 검증·refresh 전략 | `travel-api-fastapi`가 HttpOnly session cookie와 auth refresh token을 소유·갱신. web은 `GET /api/session/me`로 상태 확인 |
+| 권한 분기 지점 | `visitor`는 사용 신청 UI. `user`는 장소/코스 작성. `admin`/`superadmin`은 Google Maps 링크 크롤링 사용 |
+| access denied 동작 | 접근 신청 안내와 `POST /api/session/service-application` 요청 흐름 표시 |
+| backend service credential | frontend에는 없음. `travel-api-fastapi`만 `account.search`, `permission.read` credential 보유 |
+| local/prod env vars | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_GOOGLE_MAPS_API_KEY`, `PORT` |
+| 비밀 노출 금지 보증 | client secret/service credential 은 프론트/브라우저/앱 번들에 절대 포함하지 않는다 |
+
+## Project Direction
+
+- 기존 `ted-yee-beer-house-web-next/src/app/travel` 디자인과 UX를 우선 보존한다.
+- API 호출은 `travel-api-fastapi` 를 직접 대상으로 한다. beer-house API를 거치지 않는다.
+- session은 `travel-api-fastapi` 의 HttpOnly cookie 기반 endpoint를 사용한다.
+- 장소는 공개/비공개를 선택할 수 있고 기본값은 공개다.
+- 친구 관계가 성립된 사용자는 공개 장소를 볼 수 있고 방문 후기를 남길 수 있다.
+- 친구는 공개 장소의 원본 데이터를 수정할 수 없다.
+- 코스는 계정별 개인 데이터이며 친구 공유 대상이 아니다.
+
+## Expected Stack
+
+- Next.js 16
+- React 19
+- Tailwind CSS v4
+- TypeScript
+- maplibre-gl 또는 기존 travel 화면이 사용하던 지도 라이브러리
+- lucide-react
+
+## Structure
+
+```text
+src/
+├── app/
+│   ├── login/
+│   ├── page.tsx
+│   └── _components/
+├── components/
+│   └── ui/
+├── contexts/
+│   └── AuthContext.tsx
+└── lib/
+    ├── api.ts
+    ├── auth.ts
+    ├── constants.ts
+    └── types.ts
+```
+
+## Local Dev Commands
+
+```bash
+npm install
+npm run dev          # http://localhost:3043
+npm run build
+npm run lint
+```
+
+## Review Criteria
+
+- `npm run lint` passes.
+- `npm run build` passes.
+- Login redirects through `travel-api-fastapi` session start and returns to the travel UI.
+- `visitor` cannot access protected travel functions and can request access.
+- `user` can create places/courses.
+- `admin` can use Google Maps link crawling.
+- Friends can view public places and add reviews but cannot edit the place.
+
+## Security
+
+- Do not store auth-api access tokens or refresh tokens in localStorage/sessionStorage.
+- Use `credentials: "include"` for session-backed API calls.
+- Do not expose OIDC client secret or auth service credential in frontend code or public env.
+- Treat `NEXT_PUBLIC_*` values as public.
