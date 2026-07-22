@@ -1,0 +1,392 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { Archive, CheckCircle2, ChevronLeft, CircleAlert, Download, FileJson, FolderOpen, LoaderCircle, Merge, Play, Plus, RefreshCw, Save, Scissors, Trash2, Upload, X } from "lucide-react";
+import {
+  addTravelImportFiles, createTravelImport, deleteTravelImport, getTravelImport, getTravelImportManifest,
+  assignTravelImportAssets, createTravelImportCluster, getTravelImports, getTravelPlaces, mergeTravelImportClusters, patchTravelImportAsset, patchTravelImportCluster,
+  processTravelImport, publishTravelImport, resolveTravelMapLink, splitTravelImportCluster, validateTravelImport,
+  unassignTravelImportAssets,
+} from "@/lib/api";
+import type {
+  TravelImportAssetPatchInterface, TravelImportAssetRole, TravelImportBatchInterface, TravelImportBatchSummaryInterface,
+  TravelImportClusterCreateRequestInterface, TravelImportClusterPatchInterface, TravelImportExclusionReason, TravelImportManifestInterface, TravelImportValidationInterface,
+  TravelPlaceInterface,
+} from "@/lib/types";
+import { ImportClusterMap } from "./ImportClusterMap";
+import { ImportContactSheet } from "./ImportContactSheet";
+import { ImportPlaceInspector } from "./ImportPlaceInspector";
+import { ImportUnassignedInspector } from "./ImportUnassignedInspector";
+import { useAuth } from "@/contexts/AuthContext";
+
+const isDevelopment = process.env.NODE_ENV !== "production";
+const terminalStatuses = new Set(["ready", "published", "failed", "draft"]);
+
+function dateTitle(oldestCapturedAt?: string | null) {
+  if (!oldestCapturedAt) return "촬영일 확인 중";
+  const date = new Date(oldestCapturedAt);
+  if (Number.isNaN(date.getTime())) return "촬영일 확인 중";
+  return new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+function progressOf(batch: TravelImportBatchSummaryInterface | TravelImportBatchInterface) {
+  if (typeof batch.progressPercent === "number") return Math.max(0, Math.min(100, batch.progressPercent));
+  return batch.counts?.total ? Math.round((batch.counts.processed || 0) / batch.counts.total * 100) : 0;
+}
+
+export function ImportWorkspace() {
+  const { user } = useAuth();
+  const [summaries, setSummaries] = useState<TravelImportBatchSummaryInterface[]>([]);
+  const [batch, setBatch] = useState<TravelImportBatchInterface | null>(null);
+  const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
+  const [selectedClusterIds, setSelectedClusterIds] = useState<string[]>([]);
+  const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const [assetViewMode, setAssetViewMode] = useState<"all" | "cluster" | "unassigned">("all");
+  const [places, setPlaces] = useState<TravelPlaceInterface[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [sourceOpen, setSourceOpen] = useState(false);
+  const [manifest, setManifest] = useState<TravelImportManifestInterface | null>(null);
+  const selectionRef = useRef<string | null>(null);
+
+  const loadBatch = useCallback(async (id: string, quiet = false) => {
+    if (!quiet) setDetailLoading(true);
+    try {
+      const detail = await getTravelImport(id);
+      setBatch(detail);
+      setSelectedBatchId(id);
+      selectionRef.current = id;
+      setSelectedClusterIds((current) => current.filter((clusterId) => detail.clusters.some((cluster) => cluster.id === clusterId)).slice(0, 2));
+      setSelectedAssetIds((current) => current.filter((assetId) => detail.assets.some((asset) => asset.id === assetId)));
+      return detail;
+    } catch (reason) {
+      if (!quiet) setError(reason instanceof Error ? reason.message : "배치를 불러오지 못했습니다.");
+      return null;
+    } finally {
+      if (!quiet) setDetailLoading(false);
+    }
+  }, []);
+
+  const loadAll = useCallback(async () => {
+    setLoading(true);
+    setError("");
+    try {
+      const [items, existingPlaces] = await Promise.all([getTravelImports(), getTravelPlaces()]);
+      setSummaries(items);
+      setPlaces(existingPlaces);
+      const nextId = selectionRef.current && items.some((item) => item.id === selectionRef.current) ? selectionRef.current : items[0]?.id;
+      if (nextId) await loadBatch(nextId, true);
+      else {
+        setBatch(null);
+        setSelectedBatchId(null);
+      }
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "가져오기 작업을 불러오지 못했습니다.");
+    } finally {
+      setLoading(false);
+    }
+  }, [loadBatch]);
+
+  useEffect(() => {
+    // Initial synchronization with the server-owned import queue.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    void loadAll();
+  }, [loadAll]);
+
+  useEffect(() => {
+    if (!batch || terminalStatuses.has(batch.status)) return;
+    const timer = window.setInterval(() => void loadBatch(batch.id, true), 4000);
+    return () => window.clearInterval(timer);
+  }, [batch, loadBatch]);
+
+  const selectedCluster = batch?.clusters.find((cluster) => cluster.id === selectedClusterIds[0]) || null;
+  const localReviewWarnings = useMemo(() => batch?.assets.filter((asset) => asset.role === "review" && (!asset.review?.rating || !asset.review?.body?.trim())).map((asset) => asset.id) || [], [batch]);
+  const manageablePlaces = useMemo(
+    () => places.filter((place) => user?.permission === "superadmin" || place.ownerAccountId === user?.accountId),
+    [places, user],
+  );
+
+  const replaceBatch = (next: TravelImportBatchInterface) => {
+    setBatch(next);
+    setSummaries((current) => current.map((item) => item.id === next.id ? { ...item, ...next } : item));
+  };
+
+  const run = async (key: string, action: () => Promise<void>) => {
+    setBusy(key);
+    setError("");
+    setNotice("");
+    try { await action(); }
+    catch (reason) { setError(reason instanceof Error ? reason.message : "작업에 실패했습니다."); }
+    finally { setBusy(null); }
+  };
+
+  const assignRole = (role: TravelImportAssetRole, exclusionReason?: TravelImportExclusionReason) => {
+    if (!batch || !selectedAssetIds.length) return;
+    if (role === "cover" && selectedAssetIds.length !== 1) {
+      setError("대표 사진은 한 장만 선택하세요.");
+      return;
+    }
+    void run("role", async () => {
+      const updated = await Promise.all(selectedAssetIds.map((assetId) => {
+        const asset = batch.assets.find((item) => item.id === assetId);
+        const patch: TravelImportAssetPatchInterface = {
+          role,
+          exclusionReason: role === "excluded" ? (asset?.isScreenshot ? "screenshot" : exclusionReason || "other") : null,
+        };
+        if (role === "review" && !asset?.review?.visitedAt) patch.review = { ...asset?.review, visitedAt: asset?.capturedAt || null };
+        return patchTravelImportAsset(batch.id, assetId, patch);
+      }));
+      replaceBatch(await getTravelImport(batch.id));
+      setNotice(`${updated.length}장의 역할을 ${role}(으)로 변경했습니다.`);
+    });
+  };
+
+  const patchAsset = async (assetId: string, patch: TravelImportAssetPatchInterface) => {
+    if (!batch) return;
+    await run("asset", async () => {
+      const updated = await patchTravelImportAsset(batch.id, assetId, patch);
+      replaceBatch(updated);
+      setNotice("사진 초안을 저장했습니다.");
+    });
+  };
+
+  const patchCluster = async (patch: TravelImportClusterPatchInterface) => {
+    if (!batch || !selectedCluster) return;
+    await run("cluster", async () => {
+      const updated = await patchTravelImportCluster(batch.id, selectedCluster.id, patch);
+      replaceBatch(updated);
+      setNotice("장소 초안을 저장했습니다.");
+    });
+  };
+
+  const selectCluster = (clusterId: string, additive: boolean) => {
+    setSelectedClusterIds((current) => additive
+      ? current.includes(clusterId) ? current.filter((id) => id !== clusterId) : [...current, clusterId]
+      : [clusterId]);
+    setSelectedAssetIds([]);
+    if (!additive) setAssetViewMode("cluster");
+  };
+
+  const selectAssets = (assetIds: string[]) => {
+    setSelectedAssetIds(assetIds);
+  };
+
+  const clearClusterSelection = () => {
+    setSelectedClusterIds([]);
+    setSelectedAssetIds([]);
+    setAssetViewMode((current) => current === "unassigned" ? current : "all");
+  };
+
+  const unassignSelectedAssets = () => {
+    if (!batch || !selectedAssetIds.length) return;
+    void run("unassign", async () => {
+      replaceBatch(await unassignTravelImportAssets(batch.id, selectedAssetIds));
+      setSelectedAssetIds([]);
+      setNotice("선택한 사진의 장소 배정을 취소했습니다.");
+    });
+  };
+
+  const assignSelectedAssets = async (clusterId: string) => {
+    if (!batch || !selectedAssetIds.length) return;
+    await run("assign", async () => {
+      replaceBatch(await assignTravelImportAssets(batch.id, clusterId, selectedAssetIds));
+      setSelectedAssetIds([]);
+      setSelectedClusterIds([clusterId]);
+      setAssetViewMode("cluster");
+      setNotice("선택한 사진을 장소 초안에 배정했습니다.");
+    });
+  };
+
+  const createClusterFromAssets = async (draft: Omit<TravelImportClusterCreateRequestInterface, "assetIds">) => {
+    if (!batch || !selectedAssetIds.length) return;
+    const assetIds = [...selectedAssetIds];
+    await run("create-cluster", async () => {
+      const next = await createTravelImportCluster(batch.id, { ...draft, assetIds });
+      replaceBatch(next);
+      const createdClusterId = next.assets.find((asset) => assetIds.includes(asset.id))?.clusterId;
+      setSelectedAssetIds([]);
+      setSelectedClusterIds(createdClusterId ? [createdClusterId] : []);
+      setAssetViewMode(createdClusterId ? "cluster" : "all");
+      setNotice("새 장소 초안을 만들고 사진을 배정했습니다.");
+    });
+  };
+
+  const mergeClusters = () => {
+    if (!batch || selectedClusterIds.length < 2) return;
+    void run("merge", async () => {
+      const next = await mergeTravelImportClusters(batch.id, selectedClusterIds);
+      replaceBatch(next);
+      setSelectedClusterIds(next.clusters.length ? [next.clusters[0].id] : []);
+      setNotice("선택한 장소 후보를 합쳤습니다.");
+    });
+  };
+
+  const splitCluster = () => {
+    if (!batch || !selectedCluster || !selectedAssetIds.length) return;
+    const splitIds = selectedAssetIds.filter((id) => selectedCluster.assetIds.includes(id));
+    if (!splitIds.length || splitIds.length === selectedCluster.assetIds.length) {
+      setError("나눌 사진 일부만 선택하세요.");
+      return;
+    }
+    void run("split", async () => {
+      const next = await splitTravelImportCluster(batch.id, selectedCluster.id, splitIds);
+      replaceBatch(next);
+      setSelectedClusterIds([]);
+      setNotice("선택한 사진을 새 장소 후보로 나눴습니다.");
+    });
+  };
+
+  const saveDraft = () => {
+    if (!batch) return;
+    void run("save", async () => {
+      if (selectedCluster) await patchTravelImportCluster(batch.id, selectedCluster.id, {
+        name: selectedCluster.name, address: selectedCluster.address, category: selectedCluster.category,
+        visibility: selectedCluster.visibility, representativeAssetId: selectedCluster.representativeAssetId,
+        decision: selectedCluster.decision, existingPlaceId: selectedCluster.existingPlaceId, mapLink: selectedCluster.mapLink,
+      });
+      await loadBatch(batch.id, true);
+      setNotice("서버 초안과 동기화했습니다.");
+    });
+  };
+
+  const validate = () => {
+    if (!batch) return;
+    void run("validate", async () => {
+      const result = await validateTravelImport(batch.id);
+      const incompleteWarnings = localReviewWarnings.filter((assetId) => !result.incompleteReviewAssetIds?.includes(assetId)).map((assetId) => {
+        const asset = batch.assets.find((item) => item.id === assetId);
+        return `${asset?.filename || assetId}: 후기 초안의 평점, 본문 또는 방문일이 비어 있습니다.`;
+      });
+      const validation: TravelImportValidationInterface = {
+        ...result,
+        valid: result.valid,
+        warnings: [...result.warnings, ...incompleteWarnings.filter((warning) => !result.warnings.includes(warning))],
+        incompleteReviewAssetIds: [...new Set([...(result.incompleteReviewAssetIds || []), ...localReviewWarnings])],
+      };
+      setBatch({ ...batch, validation });
+      setNotice(validation.valid && !validation.warnings.length ? "검증을 통과했습니다." : `검증 결과: 오류 ${validation.errors.length}개 · 경고 ${validation.warnings.length}개`);
+    });
+  };
+
+  const process = () => {
+    if (!batch) return;
+    void run("process", async () => { replaceBatch(await processTravelImport(batch.id)); setNotice("처리 작업을 큐에 등록했습니다."); });
+  };
+
+  const publish = () => {
+    if (!batch?.publishEnabled) return;
+    void run("publish", async () => { replaceBatch(await publishTravelImport(batch.id)); setNotice("가져온 장소를 게시했습니다."); });
+  };
+
+  const openManifest = () => {
+    if (!batch) return;
+    void run("manifest", async () => setManifest(await getTravelImportManifest(batch.id)));
+  };
+
+  const removeBatch = () => {
+    if (!batch || !window.confirm("이 가져오기 배치를 삭제할까요? 게시된 장소는 삭제되지 않습니다.")) return;
+    void run("delete", async () => {
+      await deleteTravelImport(batch.id);
+      selectionRef.current = null;
+      setSelectedClusterIds([]);
+      setSelectedAssetIds([]);
+      setAssetViewMode("all");
+      await loadAll();
+      setNotice("배치를 삭제했습니다.");
+    });
+  };
+
+  if (loading) return <div className="import-page-state"><LoaderCircle className="animate-spin" size={20} /> 배치와 장소를 불러오는 중...</div>;
+
+  return (
+    <main className="import-workspace">
+      <aside className={`import-batch-sidebar${selectedBatchId ? " has-selection" : ""}`}>
+        <div className="import-sidebar-header"><div><span className="import-eyebrow">Photo pipeline</span><h1>가져오기 배치</h1></div><button type="button" className="import-icon-button" onClick={() => setSourceOpen(true)} aria-label="새 배치"><Plus size={17} /></button></div>
+        <div className="import-batch-list">
+          {summaries.map((item) => <BatchListItem key={item.id} batch={item} active={item.id === selectedBatchId} onClick={() => { setSelectedClusterIds([]); setSelectedAssetIds([]); setAssetViewMode("all"); void loadBatch(item.id); }} />)}
+          {!summaries.length && <div className="import-sidebar-empty"><Archive size={24} /><p>아직 배치가 없습니다.</p><button type="button" onClick={() => setSourceOpen(true)}>첫 배치 만들기</button></div>}
+        </div>
+      </aside>
+
+      <div className="import-center-column">
+        {error && <div className="import-global-message is-error"><CircleAlert size={15} /><span>{error}</span><button type="button" onClick={() => { setError(""); void loadAll(); }}><RefreshCw size={14} /> 재시도</button></div>}
+        {notice && <div className="import-global-message is-success"><CheckCircle2 size={15} /><span>{notice}</span><button type="button" onClick={() => setNotice("")} aria-label="닫기"><X size={14} /></button></div>}
+        {detailLoading && <div className="import-detail-loading"><LoaderCircle className="animate-spin" size={20} /></div>}
+        {batch ? (
+          <>
+            <section className="import-map-panel">
+              <div className="import-panel-heading map-heading">
+                <div><button type="button" className="import-mobile-back" onClick={() => setSelectedBatchId(null)}><ChevronLeft size={15} /></button><span className="import-eyebrow">{dateTitle(batch.oldestCapturedAt)}</span><h2>{dateTitle(batch.oldestCapturedAt)} 사진 여행 <small>{batch.status}</small></h2></div>
+                <div className="import-map-tools"><button type="button" onClick={clearClusterSelection} disabled={!selectedClusterIds.length || Boolean(busy)}><X size={14} /> 전체 사진</button><button type="button" onClick={mergeClusters} disabled={selectedClusterIds.length < 2 || Boolean(busy)}><Merge size={14} /> 병합</button><button type="button" onClick={splitCluster} disabled={!selectedCluster || !selectedAssetIds.length || Boolean(busy)}><Scissors size={14} /> 분할</button></div>
+              </div>
+              <ImportClusterMap clusters={batch.clusters} selectedClusterIds={selectedClusterIds} onSelect={selectCluster} onClearSelection={clearClusterSelection} />
+            </section>
+            <ImportContactSheet batchId={batch.id} assets={batch.assets} selectedIds={selectedAssetIds} onSelectionChange={selectAssets} onAssignRole={assignRole} onUnassign={unassignSelectedAssets} onPatchAsset={patchAsset} scopeClusterId={selectedCluster?.id} scopeClusterName={selectedCluster?.name} onClearClusterScope={clearClusterSelection} onViewModeChange={setAssetViewMode} busy={Boolean(busy)} validation={batch.validation} />
+          </>
+        ) : (
+          <div className="import-main-empty"><FolderOpen size={30} /><h2>사진 가져오기 시작</h2><p>{isDevelopment ? "서버 allowlist 안의 로컬 디렉터리를 지정하세요." : "사진, 영상 또는 ZIP을 한 번에 추가하세요."}</p><button type="button" className="import-primary-button" onClick={() => setSourceOpen(true)}><Plus size={15} /> 새 배치</button></div>
+        )}
+      </div>
+
+      {assetViewMode === "unassigned" && batch ? (
+        <ImportUnassignedInspector selectedAssets={batch.assets.filter((asset) => selectedAssetIds.includes(asset.id))} clusters={batch.clusters} places={manageablePlaces} busy={Boolean(busy)} onAssign={assignSelectedAssets} onCreate={createClusterFromAssets} onEnrich={resolveTravelMapLink} />
+      ) : (
+        <ImportPlaceInspector cluster={selectedCluster} assets={batch?.assets || []} places={manageablePlaces} busy={Boolean(busy)} onSave={patchCluster} onEnrich={resolveTravelMapLink} />
+      )}
+
+      {batch && <ActionBar batch={batch} busy={busy} reviewWarningCount={localReviewWarnings.length} onSave={saveDraft} onValidate={validate} onProcess={process} onPublish={publish} onManifest={openManifest} onDelete={removeBatch} />}
+      {sourceOpen && <SourceDialog onClose={() => setSourceOpen(false)} onCreated={async (created) => { setSourceOpen(false); setAssetViewMode("all"); await loadAll(); await loadBatch(created.id); }} />}
+      {manifest && <ManifestDialog value={manifest} onClose={() => setManifest(null)} />}
+    </main>
+  );
+}
+
+function BatchListItem({ batch, active, onClick }: { batch: TravelImportBatchSummaryInterface; active: boolean; onClick: () => void }) {
+  const progress = progressOf(batch);
+  const processed = batch.counts?.total ? batch.counts.processed : batch.progress.current;
+  const total = batch.counts?.total || batch.progress.total;
+  return <button type="button" className={`import-batch-item${active ? " is-active" : ""}`} onClick={onClick}><div><strong>{dateTitle(batch.oldestCapturedAt)} 사진 여행</strong><span className={`import-status status-${batch.status}`}>{batch.status}</span></div><p>{processed}/{total} 처리 · {batch.counts?.excluded || 0} 제외</p><div className="import-progress"><i style={{ width: `${progress}%` }} /></div></button>;
+}
+
+function SourceDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (batch: TravelImportBatchInterface) => Promise<void> }) {
+  const [directory, setDirectory] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [dragging, setDragging] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const setAcceptedFiles = (next: File[]) => setFiles(next.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/") || file.type === "application/zip" || file.name.toLowerCase().endsWith(".zip")));
+  const drop = (event: DragEvent<HTMLLabelElement>) => { event.preventDefault(); setDragging(false); setAcceptedFiles(Array.from(event.dataTransfer.files)); };
+  const submit = async () => {
+    setBusy(true); setError("");
+    let created: TravelImportBatchInterface | null = null;
+    try {
+      const name = isDevelopment ? directory.trim().split("/").filter(Boolean).at(-1) || "Local photo import" : `Photo import ${new Date().toISOString().slice(0, 10)}`;
+      created = await createTravelImport(isDevelopment ? { name, sourceType: "local", localRelativePath: directory.trim() } : { name, sourceType: "upload" });
+      const completed = !isDevelopment && files.length ? await addTravelImportFiles(created.id, files) : created;
+      await onCreated(completed);
+    } catch (reason) {
+      if (created && !isDevelopment) await deleteTravelImport(created.id).catch(() => undefined);
+      setError(reason instanceof Error ? reason.message : "배치를 만들지 못했습니다.");
+      setBusy(false);
+    }
+  };
+  return <div className="import-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="import-dialog" role="dialog" aria-modal="true" aria-labelledby="source-title"><div className="import-dialog-heading"><div><span className="import-eyebrow">New source</span><h2 id="source-title">새 사진 배치</h2></div><button type="button" className="import-icon-button" onClick={onClose} aria-label="새 배치 창 닫기"><X size={16} /></button></div>{isDevelopment ? <div className="import-source-local"><FolderOpen size={30} /><p>브라우저 업로드 없이 서버의 allowlist root 아래 디렉터리를 읽습니다.</p><label>allowlist root 아래 상대 경로<input value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder="2026-seoul" autoFocus /></label><small>허용 범위 밖 경로와 절대 경로는 서버에서 거부됩니다.</small></div> : <label className={`import-drop-zone${dragging ? " is-dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop}><Upload size={28} /><strong>파일 또는 ZIP 놓기</strong><span>사진·영상 다중 선택 지원</span><input ref={inputRef} type="file" multiple accept="image/*,video/*,.zip,application/zip" onChange={(event) => setAcceptedFiles(Array.from(event.target.files || []))} hidden />{files.length > 0 && <p>{files.length}개 파일 · {(files.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(1)} MB</p>}</label>}{error && <p className="import-error-text">{error}</p>}<div className="import-dialog-actions"><button type="button" className="import-secondary-button" onClick={onClose}>취소</button><button type="button" className="import-primary-button" onClick={() => void submit()} disabled={busy || (isDevelopment ? !directory.trim() : !files.length)}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />} 배치 만들기</button></div></section></div>;
+}
+
+function ActionBar({ batch, busy, reviewWarningCount, onSave, onValidate, onProcess, onPublish, onManifest, onDelete }: { batch: TravelImportBatchInterface; busy: string | null; reviewWarningCount: number; onSave: () => void; onValidate: () => void; onProcess: () => void; onPublish: () => void; onManifest: () => void; onDelete: () => void }) {
+  const processing = ["queued", "processing", "publishing"].includes(batch.status);
+  return <footer className="import-action-bar"><div className="import-action-summary"><strong>{batch.counts?.total || 0} photos · {batch.clusters.length} places</strong><span>{reviewWarningCount ? `후기 ${reviewWarningCount}개 미완성` : batch.validation?.valid ? "검증 완료" : "검증 대기"}</span></div><div className="import-action-buttons"><button type="button" onClick={onDelete} className="danger" disabled={Boolean(busy) || batch.status === "published"} title="배치 삭제"><Trash2 size={15} /><span>삭제</span></button><button type="button" onClick={onManifest} disabled={Boolean(busy)}><FileJson size={15} /><span>Manifest</span></button><button type="button" onClick={onSave} disabled={Boolean(busy) || processing}><Save size={15} /><span>초안 저장</span></button><button type="button" onClick={onValidate} disabled={Boolean(busy) || processing || !batch.assets.length}><CheckCircle2 size={15} /><span>검증</span></button><button type="button" onClick={onProcess} disabled={Boolean(busy) || processing || ["ready", "published"].includes(batch.status)}><Play size={15} /><span>처리 등록</span></button><button type="button" className="primary" onClick={onPublish} disabled={Boolean(busy) || !batch.publishEnabled || processing || batch.status === "published"}><Upload size={15} /><span>{batch.status === "published" ? "게시 완료" : "게시"}</span></button></div></footer>;
+}
+
+function ManifestDialog({ value, onClose }: { value: TravelImportManifestInterface; onClose: () => void }) {
+  const json = JSON.stringify(value, null, 2);
+  const download = () => {
+    const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
+    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${value.batch.id}-travel-import.v1.json`; anchor.click(); URL.revokeObjectURL(url);
+  };
+  return <div className="import-dialog-backdrop" role="presentation"><section className="import-dialog manifest-dialog" role="dialog" aria-modal="true" aria-labelledby="manifest-title"><div className="import-dialog-heading"><div><span className="import-eyebrow">JSON preview</span><h2 id="manifest-title">Import manifest</h2></div><button type="button" className="import-icon-button" onClick={onClose} aria-label="Manifest 창 닫기"><X size={16} /></button></div><pre>{json}</pre><div className="import-dialog-actions"><button type="button" className="import-secondary-button" onClick={onClose}>닫기</button><button type="button" className="import-primary-button" onClick={download}><Download size={15} /> JSON 내보내기</button></div></section></div>;
+}

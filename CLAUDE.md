@@ -35,7 +35,7 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 | redirect/callback URI | local `http://localhost:8010/api/session/oidc/callback`; production `https://map.lafamila.xyz/api/session/oidc/callback` |
 | 로그인 시작/UX | `/login`에서 `POST /api/session/oidc/start` 호출 후 auth hosted login으로 이동 |
 | token/session 검증·refresh 전략 | `travel-api-fastapi`가 HttpOnly session cookie와 auth refresh token을 소유·갱신. web은 `GET /api/session/me`로 상태 확인 |
-| 권한 분기 지점 | `visitor`는 사용 신청 UI. `user`는 장소/코스 작성. `admin`/`superadmin`은 Google Maps 링크 크롤링 사용 |
+| 권한 분기 지점 | `visitor`는 사용 신청 UI. `user`는 장소/코스 작성 및 import admin 권한 요청. `admin`/`superadmin`은 지도 링크 해석과 사진 import 검수/게시 사용 |
 | access denied 동작 | 접근 신청 안내와 `POST /api/session/service-application` 요청 흐름 표시 |
 | backend service credential | frontend에는 없음. `travel-api-fastapi`만 `account.search`, `permission.read` credential 보유 |
 | local/prod env vars | `NEXT_PUBLIC_API_URL`, `PORT` |
@@ -50,6 +50,10 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 - 친구 관계가 성립된 사용자는 공개 장소를 볼 수 있고 방문 후기를 남길 수 있다.
 - 친구는 공개 장소의 원본 데이터를 수정할 수 없다.
 - 코스는 계정별 개인 데이터이며 친구 공유 대상이 아니다.
+- `/imports`는 `admin`/`superadmin` 전용 운영 화면이다. `user`는 admin 권한 신청 상태와 승인 후 세션 강제 갱신 UI만 본다.
+- import 배치의 표시 날짜/제목은 반드시 `oldestCapturedAt`에서 계산하며 `createdAt`을 fallback으로 사용하지 않는다.
+- 개발 source는 서버 allowlist root의 로컬 디렉터리, 운영 source는 multi-file/ZIP 업로드다.
+- Nominatim 역지오코딩 상태 근처에 `© OpenStreetMap contributors` attribution을 유지한다.
 
 ## Expected Stack
 
@@ -94,8 +98,9 @@ npm run lint
 - Login redirects through `travel-api-fastapi` session start and returns to the travel UI.
 - `visitor` cannot access protected travel functions and can request access.
 - `user` can create places/courses.
-- `admin` can use Google Maps link crawling.
+- `admin` can use Google/Kakao/Naver map-link resolution.
 - Friends can view public places and add reviews but cannot edit the place.
+- Import workspace remains admin-only, preserves optional review drafts while warning on incomplete reviews, and disables publish unless `publishEnabled` is true.
 
 ## Security
 

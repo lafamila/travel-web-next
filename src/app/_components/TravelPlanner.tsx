@@ -25,7 +25,7 @@ import {
   getTravelPlace,
   getTravelPlaces,
   importTravelCourse,
-  resolveTravelGoogleMapsLink,
+  resolveTravelMapLink,
   updateTravelPlace,
   uploadTravelFiles,
 } from '@/lib/api';
@@ -66,8 +66,20 @@ const PLACE_CATEGORIES: Array<{ value: TravelPlaceCategory; label: string }> = [
   { value: 'other', label: '기타' },
 ];
 
-const GOOGLE_MAPS_URL_RE =
-  /^https?:\/\/(maps\.app\.goo\.gl|goo\.gl\/maps|(?:www\.)?google\.\w+\/maps)/;
+const MAP_LINK_HOSTS = new Set([
+  'maps.app.goo.gl',
+  'goo.gl',
+  'google.com',
+  'www.google.com',
+  'maps.google.com',
+  'www.google.co.kr',
+  'maps.google.co.kr',
+  'place.map.kakao.com',
+  'map.naver.com',
+  'naver.me',
+  'm.place.naver.com',
+  'pcmap.place.naver.com',
+]);
 
 const PRIMARY_TYPE_TO_CATEGORY: Record<string, TravelPlaceCategory> = {
   restaurant: 'food', meal_delivery: 'food', meal_takeaway: 'food',
@@ -81,7 +93,26 @@ const PRIMARY_TYPE_TO_CATEGORY: Record<string, TravelPlaceCategory> = {
   clothing_store: 'shopping', supermarket: 'shopping',
   hotel: 'stay', motel: 'stay', lodging: 'stay',
   hostel: 'stay', resort_hotel: 'stay',
+  '음식점': 'food', '한식': 'food', '중식': 'food', '일식': 'food', '양식': 'food',
+  '카페': 'coffee', '베이커리': 'coffee',
+  '술집': 'bar',
+  '복합문화공간': 'culture', '관광명소': 'culture', '미술관': 'culture', '박물관': 'culture',
+  '호텔': 'stay', '펜션': 'stay', '게스트하우스': 'stay',
 };
+
+function isSupportedMapLink(value: string) {
+  try {
+    const parsed = new URL(value);
+    return (parsed.protocol === 'http:' || parsed.protocol === 'https:') &&
+      MAP_LINK_HOSTS.has(parsed.hostname.toLowerCase());
+  } catch {
+    return false;
+  }
+}
+
+function normalizePlaceName(value: string) {
+  return value.toLocaleLowerCase('ko-KR').replace(/[^\p{L}\p{N}]/gu, '');
+}
 
 function mapPrimaryTypeToCategory(primaryType: string | null | undefined): TravelPlaceCategory {
   if (!primaryType) return 'other';
@@ -186,7 +217,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     ? places.filter((place) => place.ownerAccountId === ownerFilter.accountId)
     : places;
   const selectedCourse = courses.find((course) => course.id === selectedCourseId) ?? null;
-  const canResolveGoogleMaps = user?.permission === 'admin' || user?.permission === 'superadmin';
+  const canResolveMapLink = user?.permission === 'admin' || user?.permission === 'superadmin';
   const canManageSelectedPlace = Boolean(
     selectedPlace && (
       user?.permission === 'superadmin' ||
@@ -368,16 +399,16 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
     const trimmed = lookupQuery.trim();
 
-    // ── Google Maps URL detection ──
-    if (GOOGLE_MAPS_URL_RE.test(trimmed)) {
-      if (!canResolveGoogleMaps) {
-        setError('Google Maps 링크 가져오기는 admin 권한부터 사용할 수 있습니다.');
+    // ── Map link detection ──
+    if (isSupportedMapLink(trimmed)) {
+      if (!canResolveMapLink) {
+        setError('지도 링크 가져오기는 admin 권한부터 사용할 수 있습니다.');
         return;
       }
       setIsResolving(true);
       setError(null);
       try {
-        const resolved = await resolveTravelGoogleMapsLink(trimmed);
+        const resolved = await resolveTravelMapLink(trimmed);
         const coords = { latitude: resolved.latitude, longitude: resolved.longitude };
         setCenter(coords);
         setLookupQuery(resolved.name);
@@ -387,15 +418,21 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         setPlaces(freshPlaces);
 
         // Duplicate check: 50m radius (coordinates only, name can differ)
-        const duplicate = freshPlaces.find((place) => {
-          const dLat = (place.latitude - coords.latitude) * 111_000;
-          const dLng =
-            (place.longitude - coords.longitude) *
-            111_000 *
-            Math.cos(coords.latitude * (Math.PI / 180));
-          const dist = Math.sqrt(dLat * dLat + dLng * dLng);
-          return dist <= 50;
-        });
+        const duplicate = freshPlaces
+          .map((place) => {
+            const dLat = (place.latitude - coords.latitude) * 111_000;
+            const dLng =
+              (place.longitude - coords.longitude) *
+              111_000 *
+              Math.cos(coords.latitude * (Math.PI / 180));
+            const distance = Math.sqrt(dLat * dLat + dLng * dLng);
+            return { place, distance };
+          })
+          .filter(({ place, distance }) => {
+            const sameName = normalizePlaceName(place.name) === normalizePlaceName(resolved.name);
+            return distance <= 50 || (sameName && distance <= 150);
+          })
+          .sort((left, right) => left.distance - right.distance)[0]?.place;
 
         if (duplicate) {
           void openEditEditor(duplicate.id);
@@ -413,12 +450,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             openingHours: resolved.openingHours ?? '',
             category: mapPrimaryTypeToCategory(resolved.primaryType),
           });
-          setPlacePhotoUrls([]);
+          setPlacePhotoUrls(resolved.coverImageUrl ? [resolved.coverImageUrl] : []);
           setNewPlaceFiles([]);
         }
       } catch (err) {
         setError(
-          err instanceof Error ? err.message : 'Google Maps 링크를 처리하지 못했습니다.',
+          err instanceof Error ? err.message : '지도 링크를 처리하지 못했습니다.',
         );
       } finally {
         setIsResolving(false);
@@ -452,7 +489,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     });
 
     if (!match) {
-      setError('저장된 장소명/주소, lat,lng, 또는 Google Maps URL을 입력하세요.');
+      setError('저장된 장소명/주소, lat,lng, 또는 지도 링크를 입력하세요.');
       return;
     }
 
@@ -1310,7 +1347,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                   </div>
                   <input
                     className="min-w-0 flex-1 bg-transparent py-2.5 pr-3 text-sm outline-none placeholder:text-[#8b8176]"
-                    placeholder={canResolveGoogleMaps ? '장소명, lat,lng 또는 Google Maps URL 붙여넣기' : '저장된 장소명, 주소 또는 lat,lng'}
+                    placeholder={canResolveMapLink ? '장소명, lat,lng 또는 지도 링크 붙여넣기' : '저장된 장소명, 주소 또는 lat,lng'}
                     value={lookupQuery}
                     onChange={(event) => setLookupQuery(event.target.value)}
                     onKeyDown={(event) => {
@@ -1329,8 +1366,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                     {isResolving ? '검색 중' : '이동'}
                   </button>
                 </div>
-                {canResolveGoogleMaps ? (
-                  <span className="self-center rounded-full border border-sky-300/20 bg-sky-300/5 px-3 py-1 text-xs text-sky-100/65">Admin · Google Maps 링크 가져오기</span>
+                {canResolveMapLink ? (
+                  <span className="self-center rounded-full border border-sky-300/20 bg-sky-300/5 px-3 py-1 text-xs text-sky-100/65">Admin · Google · Kakao · Naver</span>
                 ) : null}
               </div>
 

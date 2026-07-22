@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import { getMe, logout as endSession, startLogin } from "@/lib/api";
+import { forceRefreshTravelSession, getMe, logout as endSession, startLogin } from "@/lib/api";
 import type { TravelUserInterface } from "@/lib/types";
 
 interface AuthContextValue {
@@ -10,7 +10,8 @@ interface AuthContextValue {
   isAuthenticated: boolean;
   login: () => Promise<void>;
   logout: () => Promise<void>;
-  refresh: () => Promise<void>;
+  refresh: () => Promise<TravelUserInterface | null>;
+  forceRefresh: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -21,9 +22,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(async () => {
     try {
-      setUser(await getMe());
+      const nextUser = await getMe();
+      setUser(nextUser);
+      return nextUser;
     } catch {
       setUser(null);
+      return null;
     } finally {
       setIsLoading(false);
     }
@@ -40,13 +44,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     window.location.assign(authorizeUrl);
   }, []);
 
+  const forceRefresh = useCallback(async () => {
+    setUser(await forceRefreshTravelSession());
+  }, []);
+
   const logout = useCallback(async () => {
     await endSession();
     setUser(null);
     window.location.assign("/login");
   }, []);
 
-  const value = useMemo(() => ({ user, isLoading, isAuthenticated: Boolean(user), login, logout, refresh }), [user, isLoading, login, logout, refresh]);
+  const value = useMemo(() => ({ user, isLoading, isAuthenticated: Boolean(user), login, logout, refresh, forceRefresh }), [user, isLoading, login, logout, refresh, forceRefresh]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

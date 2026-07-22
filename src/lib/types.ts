@@ -12,6 +12,26 @@ export interface TravelUserInterface {
   permission: TravelPermission;
   isAdmin?: boolean;
   isSuperAdmin?: boolean;
+  serviceApplication?: TravelServiceApplicationInterface | null;
+}
+
+export type TravelServiceApplicationStatus = "none" | "pending" | "rejected" | "approved";
+
+export interface TravelServiceApplicationInterface {
+  status: TravelServiceApplicationStatus;
+  currentPermission?: TravelPermission | null;
+  requestedPermissionKey?: TravelPermission | null;
+  reason?: string | null;
+  updatedAt?: string | null;
+  application?: {
+    id: string;
+    status: Exclude<TravelServiceApplicationStatus, "none">;
+    message?: string | null;
+    reason?: string | null;
+    requestedPermission?: { id?: string; key: TravelPermission; label?: string } | null;
+    createdAt?: string | null;
+    reviewedAt?: string | null;
+  } | null;
 }
 
 export interface TravelAccountInterface {
@@ -177,16 +197,193 @@ export interface TravelCourseImportPayloadInterface {
   validation?: Record<string, unknown>;
 }
 
-export interface GoogleMapsLinkResolutionInterface {
+export type TravelMapProvider = "google" | "kakao" | "naver";
+
+export interface TravelMapLinkResolutionInterface {
+  provider: TravelMapProvider;
   resolvedUrl: string;
-  googlePlaceId?: string | null;
-  googleMapsUri?: string | null;
+  sourcePlaceId?: string | null;
   name: string;
   address?: string | null;
   latitude: number;
   longitude: number;
   openingHours?: string | null;
   primaryType?: string | null;
+  coverImageUrl?: string | null;
+}
+
+export type TravelImportSourceType = "local" | "upload";
+export type TravelImportStatus = "draft" | "queued" | "processing" | "ready" | "publishing" | "published" | "failed";
+export type TravelImportAssetRole = "cover" | "gallery" | "review" | "excluded";
+export type TravelImportExclusionReason = "raw" | "video" | "missing_gps" | "screenshot" | "duplicate" | "unsupported" | "other";
+export type TravelImportClusterDecision = "create" | "merge" | "skip";
+
+export interface TravelImportReviewDraftInterface {
+  rating?: number | null;
+  headline?: string | null;
+  body?: string | null;
+  visitedAt?: string | null;
+}
+
+export interface TravelImportAssetInterface {
+  id: string;
+  batchId: string;
+  filename: string;
+  originalName: string;
+  contentType?: string | null;
+  mediaType?: string | null;
+  byteSize?: number | null;
+  previewUrl?: string | null;
+  thumbnailUrl?: string | null;
+  capturedAt?: string | null;
+  latitude?: number | null;
+  longitude?: number | null;
+  role: TravelImportAssetRole;
+  exclusionReason?: TravelImportExclusionReason | null;
+  clusterId?: string | null;
+  isScreenshot?: boolean;
+  classification?: string | null;
+  classificationReason?: string | null;
+  excluded?: boolean;
+  duplicateOfAssetId?: string | null;
+  organizedPath?: string | null;
+  previewAvailable?: boolean;
+  thumbnailAvailable?: boolean;
+  metadata?: Record<string, unknown> | null;
+  review?: TravelImportReviewDraftInterface | null;
+  warnings?: string[];
+  updatedAt?: string;
+}
+
+export interface TravelImportClusterInterface {
+  id: string;
+  batchId: string;
+  name?: string | null;
+  address?: string | null;
+  category: TravelPlaceCategory;
+  visibility: TravelVisibility;
+  latitude: number;
+  longitude: number;
+  radiusMeters?: number;
+  assetIds: string[];
+  representativeAssetId?: string | null;
+  decision: TravelImportClusterDecision;
+  publishAction: TravelImportClusterDecision;
+  existingPlaceId?: string | null;
+  publishedPlaceId?: string | null;
+  mapLink?: string | null;
+  suggestedName?: string | null;
+  countryCode?: string | null;
+  country?: string | null;
+  city?: string | null;
+  draft: {
+    name?: string | null;
+    category?: TravelPlaceCategory | null;
+    address?: string | null;
+    description?: string | null;
+    visibility?: TravelVisibility | null;
+  };
+  geocodingStatus?: "idle" | "pending" | "resolved" | "failed" | null;
+  warnings?: string[];
+  updatedAt?: string;
+}
+
+export interface TravelImportValidationInterface {
+  valid: boolean;
+  errors: string[];
+  warnings: string[];
+  incompleteReviewAssetIds?: string[];
+  validatedAt?: string | null;
+}
+
+export interface TravelImportCountsInterface {
+  total: number;
+  processed: number;
+  cover: number;
+  gallery: number;
+  review: number;
+  excluded: number;
+}
+
+export interface TravelImportProgressInterface {
+  current: number;
+  total: number;
+}
+
+export interface TravelImportBatchInterface {
+  id: string;
+  name: string;
+  title?: string | null;
+  status: TravelImportStatus;
+  sourceType: TravelImportSourceType;
+  localRelativePath?: string | null;
+  sourceLabel?: string | null;
+  oldestCapturedAt?: string | null;
+  counts: TravelImportCountsInterface;
+  progress: TravelImportProgressInterface;
+  progressPercent?: number;
+  publishEnabled: boolean;
+  assets: TravelImportAssetInterface[];
+  clusters: TravelImportClusterInterface[];
+  validation?: TravelImportValidationInterface | null;
+  manifest?: Record<string, unknown> | null;
+  jobs?: Array<{ id: string; type: string; status: string; progress: TravelImportProgressInterface; attempts?: number; error?: string | null; createdAt?: string; completedAt?: string | null }>;
+  error?: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TravelImportBatchSummaryInterface {
+  id: string;
+  name: string;
+  title?: string | null;
+  status: TravelImportStatus;
+  sourceType: TravelImportSourceType;
+  localRelativePath?: string | null;
+  oldestCapturedAt?: string | null;
+  counts: TravelImportCountsInterface;
+  progress: TravelImportProgressInterface;
+  progressPercent?: number;
+  publishEnabled: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TravelImportCreateRequestInterface {
+  name: string;
+  sourceType: TravelImportSourceType;
+  localRelativePath?: string;
+}
+
+export type TravelImportAssetPatchInterface = Partial<Pick<TravelImportAssetInterface,
+  "role" | "exclusionReason" | "clusterId" | "review"
+>>;
+
+export type TravelImportClusterPatchInterface = Partial<Pick<TravelImportClusterInterface,
+  "name" | "address" | "category" | "visibility" | "existingPlaceId" | "latitude" | "longitude" | "representativeAssetId" | "decision" | "mapLink"
+>> & { description?: string | null; publishAction?: TravelImportClusterDecision };
+
+export interface TravelImportClusterCreateRequestInterface {
+  assetIds: string[];
+  name: string;
+  category: TravelPlaceCategory;
+  address?: string | null;
+  description?: string | null;
+  visibility: TravelVisibility;
+  latitude?: number | null;
+  longitude?: number | null;
+  mapLink?: string | null;
+  publishAction: TravelImportClusterDecision;
+  existingPlaceId?: string | null;
+  representativeAssetId?: string | null;
+}
+
+export interface TravelImportManifestInterface {
+  version: string;
+  batch: { id: string; [key: string]: unknown };
+  assets?: unknown[];
+  clusters?: unknown[];
+  [key: string]: unknown;
 }
 
 export interface TravelFriendRequestInterface {

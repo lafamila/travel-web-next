@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import maplibregl, {
+  GeolocateControl,
   Marker,
   NavigationControl,
   type LngLatLike,
@@ -121,6 +122,13 @@ export function TravelMapBoard({
       pitch: 0,
     });
     map.addControl(new NavigationControl(), 'bottom-right');
+    map.addControl(new GeolocateControl({
+      positionOptions: { enableHighAccuracy: true },
+      fitBoundsOptions: { maxZoom: 16 },
+      trackUserLocation: true,
+      showAccuracyCircle: true,
+      showUserLocation: true,
+    }), 'bottom-right');
     mapRef.current = map;
 
     map.on('load', () => {

@@ -11,7 +11,9 @@
 - 사용자 검색, 친구 요청, 수락·거절, 요청 현황, 친구 삭제
 - 친구 공개 장소 표시 및 후기 작성
 - 장소 소유자 또는 `superadmin`에게만 원본 수정·삭제 UI 제공
-- `admin`/`superadmin`에게만 Google Maps 링크 해석 UI 제공
+- `admin`/`superadmin`에게만 Google/Kakao/Naver 지도 링크 해석 UI 제공
+- `admin`/`superadmin` 여행 사진 가져오기 워크스페이스 (`/imports`): 촬영 위치 군집, 사진 역할/후기 초안, 장소 병합·분할, 검증·게시, manifest JSON
+- `user`의 import admin 권한 요청 상태(`none`/`pending`/`rejected`/`approved`)와 승인 후 세션 강제 갱신
 
 브라우저는 access token, refresh token, OIDC client secret 또는 auth service credential을 저장하지 않습니다. 모든 API 요청은 `credentials: "include"`로 travel API의 opaque session cookie를 사용합니다.
 
@@ -52,13 +54,19 @@ MapLibre + OpenFreeMap을 사용하므로 브라우저 지도 API key는 필요�
 Frontend가 사용하는 travel API 경로:
 
 - Session: `/session/oidc/start`, `/session/me`, `/session/logout`, `/session/service-application`
-- Places: `/places`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-google-link`, `/uploads`
+- Places: `/places`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
 - Courses: `/courses`, `/courses/:id`, `/courses/export`, `/courses/import`
 - Friends: `/friends/search`, `/friends`, `/friends/requests`, `/friends/requests/incoming`, `/friends/requests/outgoing`, `/friends/requests/:id/accept`, `/friends/requests/:id/reject`, `/friends/:accountId`
+- Imports: `/imports`, `/imports/:id`, `/imports/:id/files`, `/imports/:id/process`, asset/cluster PATCH, cluster merge/split, `/imports/:id/validate`, `/imports/:id/publish`, `/imports/:id/manifest`, asset preview
+
+개발 빌드의 import source는 브라우저 파일 업로드가 아니라 서버 allowlist root 아래의 로컬 디렉터리입니다. 운영 빌드는 사진·영상 다중 선택과 ZIP drag/drop을 사용합니다. 배치에 표시되는 날짜는 생성일이 아닌 가장 오래된 사진의 `oldestCapturedAt`에서 계산합니다. 역지오코딩 상태 옆에는 public Nominatim 사용 정책에 맞춰 OpenStreetMap 기여자 표기를 노출합니다.
 
 장소 목록 응답은 본인 장소와 친구의 공개 장소만 포함해야 하며, 코스 목록은 API에서 현재 계정 소유 데이터로 제한합니다.
 
 ## Docker deployment
+
+The canonical Synology build, remove, run, and Nginx gateway commands are in
+[`travel-api-fastapi/docs/synology-deployment.md`](https://github.com/lafamila/travel-api-fastapi/blob/main/docs/synology-deployment.md).
 
 `NEXT_PUBLIC_API_URL`은 public client 설정이라 image build 시점에 고정됩니다.
 

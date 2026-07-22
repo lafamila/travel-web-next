@@ -1,6 +1,6 @@
 import { TRAVEL_API_BASE_URL } from "./constants";
 import type {
-  GoogleMapsLinkResolutionInterface,
+  TravelMapLinkResolutionInterface,
   TravelAccountInterface,
   TravelCourseExportRequestInterface,
   TravelCourseExportResponseInterface,
@@ -8,6 +8,17 @@ import type {
   TravelCourseInterface,
   TravelFriendInterface,
   TravelFriendRequestInterface,
+  TravelImportAssetInterface,
+  TravelImportAssetPatchInterface,
+  TravelImportBatchInterface,
+  TravelImportBatchSummaryInterface,
+  TravelImportClusterInterface,
+  TravelImportClusterCreateRequestInterface,
+  TravelImportClusterPatchInterface,
+  TravelImportCreateRequestInterface,
+  TravelImportManifestInterface,
+  TravelImportValidationInterface,
+  TravelServiceApplicationInterface,
   TravelPlaceInterface,
   TravelPlaceRequestInterface,
   TravelReviewInterface,
@@ -17,7 +28,7 @@ import type {
 } from "./types";
 
 interface ApiErrorShape {
-  detail?: string;
+  detail?: unknown;
   message?: string;
   error?: string;
   error_description?: string;
@@ -33,10 +44,23 @@ export class ApiError extends Error {
 async function parseError(response: Response, fallback: string): Promise<ApiError> {
   const data = (await response.json().catch(() => null)) as ApiErrorShape | null;
   return new ApiError(
-    data?.detail || data?.error_description || data?.message || fallback,
+    formatApiErrorDetail(data?.detail) || data?.error_description || data?.message || fallback,
     response.status,
     data?.error,
   );
+}
+
+function formatApiErrorDetail(detail: unknown): string | null {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map(validationMessage).join("\n");
+  if (detail && typeof detail === "object") {
+    const structured = detail as { errors?: unknown[]; warnings?: unknown[]; message?: string };
+    const messages = [...(structured.errors || []), ...(structured.warnings || [])].map(validationMessage);
+    if (messages.length) return messages.join("\n");
+    if (structured.message) return structured.message;
+    return validationMessage(detail);
+  }
+  return null;
 }
 
 async function fetchJson<T>(path: string, init?: RequestInit, fallback = "요청에 실패했습니다."): Promise<T> {
@@ -64,6 +88,92 @@ async function fetchVoid(path: string, init?: RequestInit, fallback = "요청에
   if (!response.ok) throw await parseError(response, fallback);
 }
 
+type RawImportAsset = Omit<TravelImportAssetInterface, "batchId" | "filename" | "contentType" | "isScreenshot">;
+
+type RawImportBatch = Omit<TravelImportBatchInterface, "assets" | "clusters" | "counts" | "publishEnabled" | "progressPercent"> & {
+  assets?: RawImportAsset[];
+  clusters?: Array<Omit<TravelImportClusterInterface, "batchId" | "name" | "category" | "visibility" | "decision" | "radiusMeters">>;
+  counts?: Partial<TravelImportBatchInterface["counts"]>;
+  publishEnabled?: boolean;
+};
+
+function exclusionReasonFor(asset: RawImportAsset) {
+  if (asset.exclusionReason) return asset.exclusionReason;
+  const classification = asset.classification?.toLowerCase();
+  if (classification === "screenshot") return "screenshot" as const;
+  if (classification === "video") return "video" as const;
+  if (classification === "raw") return "raw" as const;
+  if (classification === "missing_gps" || classification === "missing-gps") return "missing_gps" as const;
+  if (classification === "no-gps") return "missing_gps" as const;
+  if (asset.duplicateOfAssetId) return "duplicate" as const;
+  return asset.excluded ? "other" as const : null;
+}
+
+function normalizeImportBatch(raw: RawImportBatch): TravelImportBatchInterface {
+  const assets = (raw.assets || []).map((asset) => ({
+    ...asset,
+    batchId: raw.id,
+    filename: asset.originalName,
+    contentType: asset.mediaType,
+    previewUrl: asset.previewAvailable ? getTravelImportAssetPreviewUrl(raw.id, asset.id) : null,
+    thumbnailUrl: asset.thumbnailAvailable ? getTravelImportAssetThumbnailUrl(raw.id, asset.id) : null,
+    isScreenshot: asset.classification === "screenshot",
+    exclusionReason: exclusionReasonFor(asset),
+    warnings: asset.classificationReason ? [asset.classificationReason] : [],
+  }));
+  const clusters = (raw.clusters || []).map((cluster) => ({
+    ...cluster,
+    batchId: raw.id,
+    name: cluster.draft.name || cluster.suggestedName || "",
+    category: cluster.draft.category || "other",
+    visibility: cluster.draft.visibility || "public",
+    address: cluster.draft.address || cluster.address,
+    decision: cluster.publishAction,
+    radiusMeters: 100,
+  }));
+  const assetCounts = assets.reduce((result, asset) => {
+    result.total += 1;
+    result.processed += asset.classification && asset.classification !== "pending" ? 1 : 0;
+    result[asset.role] += 1;
+    return result;
+  }, { total: 0, processed: 0, cover: 0, gallery: 0, review: 0, excluded: 0 });
+  const counts = {
+    ...assetCounts,
+    ...raw.counts,
+    cover: raw.counts?.cover ?? assetCounts.cover,
+    gallery: raw.counts?.gallery ?? assetCounts.gallery,
+    review: raw.counts?.review ?? assetCounts.review,
+  };
+  const total = raw.progress?.total || 0;
+  return {
+    ...raw,
+    title: raw.name,
+    sourceLabel: raw.localRelativePath,
+    assets,
+    clusters,
+    counts,
+    progress: raw.progress || { current: 0, total: 0 },
+    progressPercent: total ? Math.round((raw.progress.current / total) * 100) : 0,
+    publishEnabled: raw.publishEnabled ?? raw.status === "ready",
+  };
+}
+
+function normalizeImportSummary(raw: RawImportBatch): TravelImportBatchSummaryInterface {
+  const normalized = normalizeImportBatch(raw);
+  return normalized;
+}
+
+function validationMessage(value: unknown): string {
+  if (typeof value === "string") return value;
+  if (value && typeof value === "object") {
+    const issue = value as { code?: string; message?: string; assetId?: string; clusterId?: string; missingFields?: string[] };
+    const target = issue.assetId || issue.clusterId;
+    const missing = issue.missingFields?.length ? ` (${issue.missingFields.join(", ")})` : "";
+    return `${issue.message || issue.code || "validation-error"}${target ? ` · ${target}` : ""}${missing}`;
+  }
+  return String(value);
+}
+
 export async function startLogin(): Promise<{ authorizeUrl: string }> {
   const data = await fetchJson<{ authorizeUrl?: string; authorize_url?: string }>(
     "/session/oidc/start",
@@ -77,10 +187,21 @@ export async function startLogin(): Promise<{ authorizeUrl: string }> {
 
 export const getMe = () => fetchJson<TravelUserInterface>("/session/me", undefined, "세션을 확인하지 못했습니다.");
 export const logout = () => fetchVoid("/session/logout", { method: "POST" }, "로그아웃에 실패했습니다.");
-export const requestTravelAccess = (message: string) => fetchVoid(
+export const requestTravelAccess = (message: string, requestedPermissionKey?: "user" | "admin") => fetchVoid(
   "/session/service-application",
-  { method: "POST", body: JSON.stringify({ message }) },
+  { method: "POST", body: JSON.stringify({ message, requestedPermissionKey }) },
   "사용 신청에 실패했습니다.",
+);
+export const requestTravelImportAccess = (message: string) => fetchJson<TravelServiceApplicationInterface>(
+  "/session/import-access-application",
+  { method: "POST", body: JSON.stringify({ message }) },
+  "사진 가져오기 관리자 권한을 요청하지 못했습니다.",
+);
+export const getTravelImportAccessStatus = () => fetchJson<TravelServiceApplicationInterface>("/session/import-access-application", undefined, "사진 가져오기 권한 상태를 확인하지 못했습니다.");
+export const forceRefreshTravelSession = () => fetchJson<TravelUserInterface>(
+  "/session/refresh",
+  { method: "POST" },
+  "승인된 권한으로 세션을 갱신하지 못했습니다.",
 );
 
 export async function getTravelPlaces(bbox?: { swLat: number; swLng: number; neLat: number; neLng: number }) {
@@ -96,7 +217,7 @@ export const createTravelPlace = (data: TravelPlaceRequestInterface) => fetchJso
 export const updateTravelPlace = (id: string, data: Partial<TravelPlaceRequestInterface>) => fetchJson<TravelPlaceInterface>(`/places/${id}`, { method: "PUT", body: JSON.stringify(data) }, "장소를 수정하지 못했습니다.");
 export const deleteTravelPlace = (id: string) => fetchVoid(`/places/${id}`, { method: "DELETE" }, "장소를 삭제하지 못했습니다.");
 export const createTravelReview = (id: string, data: TravelReviewRequestInterface) => fetchJson<TravelReviewInterface>(`/places/${id}/reviews`, { method: "POST", body: JSON.stringify(data) }, "후기를 저장하지 못했습니다.");
-export const resolveTravelGoogleMapsLink = (url: string) => fetchJson<GoogleMapsLinkResolutionInterface>("/places/resolve-google-link", { method: "POST", body: JSON.stringify({ url }) }, "Google Maps 링크를 처리하지 못했습니다.");
+export const resolveTravelMapLink = (url: string) => fetchJson<TravelMapLinkResolutionInterface>("/places/resolve-map-link", { method: "POST", body: JSON.stringify({ url }) }, "지도 링크를 처리하지 못했습니다.");
 
 export async function uploadTravelFiles(files: File[], folder: string): Promise<TravelUploadedFileInterface[]> {
   const body = new FormData();
@@ -119,3 +240,44 @@ export const sendFriendRequest = (account: TravelAccountInterface) => fetchJson<
 export const acceptFriendRequest = (id: string) => fetchJson<TravelFriendInterface>(`/friends/requests/${id}/accept`, { method: "POST" }, "친구 요청을 수락하지 못했습니다.");
 export const rejectFriendRequest = (id: string) => fetchJson<TravelFriendRequestInterface>(`/friends/requests/${id}/reject`, { method: "POST" }, "친구 요청을 거절하지 못했습니다.");
 export const removeFriend = (accountId: string) => fetchVoid(`/friends/${accountId}`, { method: "DELETE" }, "친구를 삭제하지 못했습니다.");
+
+export async function getTravelImports() {
+  const batches = await fetchJson<RawImportBatch[]>("/imports", undefined, "가져오기 배치를 불러오지 못했습니다.");
+  return batches.map(normalizeImportSummary);
+}
+export async function createTravelImport(data: TravelImportCreateRequestInterface) {
+  return normalizeImportBatch(await fetchJson<RawImportBatch>("/imports", { method: "POST", body: JSON.stringify(data) }, "가져오기 배치를 만들지 못했습니다."));
+}
+export async function getTravelImport(id: string) {
+  return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${id}`, undefined, "가져오기 배치를 불러오지 못했습니다."));
+}
+export const deleteTravelImport = (id: string) => fetchVoid(`/imports/${id}`, { method: "DELETE" }, "가져오기 배치를 삭제하지 못했습니다.");
+
+export async function addTravelImportFiles(id: string, files: File[]): Promise<TravelImportBatchInterface> {
+  const body = new FormData();
+  files.forEach((file) => body.append("files", file));
+  await fetchJson<{ batchId: string; files: Array<{ id: string }> }>(`/imports/${id}/files`, { method: "POST", body }, "가져올 파일을 추가하지 못했습니다.");
+  return getTravelImport(id);
+}
+
+export async function processTravelImport(id: string) { await fetchJson(`/imports/${id}/process`, { method: "POST" }, "가져오기 처리를 시작하지 못했습니다."); return getTravelImport(id); }
+export async function patchTravelImportAsset(batchId: string, assetId: string, data: TravelImportAssetPatchInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/${assetId}`, { method: "PATCH", body: JSON.stringify({ role: data.role, exclusionReason: data.exclusionReason, clusterId: data.clusterId, review: data.review }) }, "사진 설정을 저장하지 못했습니다.")); }
+export async function patchTravelImportCluster(batchId: string, clusterId: string, data: TravelImportClusterPatchInterface) {
+  const body = { name: data.name, address: data.address, category: data.category, visibility: data.visibility, existingPlaceId: data.existingPlaceId, description: data.description, publishAction: data.publishAction || data.decision, latitude: data.latitude, longitude: data.longitude, representativeAssetId: data.representativeAssetId, mapLink: data.mapLink };
+  return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/${clusterId}`, { method: "PATCH", body: JSON.stringify(body) }, "장소 후보를 저장하지 못했습니다."));
+}
+export async function mergeTravelImportClusters(batchId: string, clusterIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/merge`, { method: "POST", body: JSON.stringify({ clusterIds }) }, "장소 후보를 합치지 못했습니다.")); }
+export async function splitTravelImportCluster(batchId: string, clusterId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/split`, { method: "POST", body: JSON.stringify({ clusterId, assetIds }) }, "장소 후보를 나누지 못했습니다.")); }
+export async function assignTravelImportAssets(batchId: string, clusterId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/${clusterId}/assets/assign`, { method: "POST", body: JSON.stringify({ assetIds }) }, "사진을 장소 초안에 배정하지 못했습니다.")); }
+export async function unassignTravelImportAssets(batchId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/unassign`, { method: "POST", body: JSON.stringify({ assetIds }) }, "사진 배정을 취소하지 못했습니다.")); }
+export async function createTravelImportCluster(batchId: string, data: TravelImportClusterCreateRequestInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters`, { method: "POST", body: JSON.stringify(data) }, "새 장소 초안을 만들지 못했습니다.")); }
+export async function validateTravelImport(id: string): Promise<TravelImportValidationInterface> {
+  const result = await fetchJson<{ valid: boolean; errors: unknown[]; warnings?: unknown[] }>(`/imports/${id}/validate`, { method: "POST" }, "가져오기 내용을 검증하지 못했습니다.");
+  const warnings = result.warnings || [];
+  const incomplete = warnings.filter((item) => item && typeof item === "object" && (item as { code?: string }).code === "incomplete-review");
+  return { valid: result.valid, errors: result.errors.map(validationMessage), warnings: warnings.map(validationMessage), incompleteReviewAssetIds: incomplete.map((item) => String((item as { assetId?: string }).assetId || "")).filter(Boolean) };
+}
+export async function publishTravelImport(id: string) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${id}/publish`, { method: "POST" }, "가져오기 내용을 게시하지 못했습니다.")); }
+export async function getTravelImportManifest(id: string): Promise<TravelImportManifestInterface> { return fetchJson<TravelImportManifestInterface>(`/imports/${id}/manifest`, undefined, "manifest를 만들지 못했습니다."); }
+export const getTravelImportAssetPreviewUrl = (batchId: string, assetId: string) => `${TRAVEL_API_BASE_URL}/imports/${batchId}/assets/${assetId}/preview`;
+export const getTravelImportAssetThumbnailUrl = (batchId: string, assetId: string) => `${TRAVEL_API_BASE_URL}/imports/${batchId}/assets/${assetId}/thumbnail`;
