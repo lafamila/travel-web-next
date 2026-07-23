@@ -61,7 +61,9 @@ export interface TravelReviewInterface {
   headline?: string | null;
   body: string;
   visitedAt?: string | null;
+  photoMediaIds: string[];
   photoUrls: string[];
+  externalPhotoUrls: string[];
   author?: TravelAccountInterface | null;
   authorAccountId?: string | null;
   authorLoginId?: string | null;
@@ -80,8 +82,12 @@ export interface TravelPlaceInterface {
   description?: string | null;
   openingHours?: string | null;
   specialNotes?: string | null;
+  coverMediaId?: string | null;
+  photoMediaIds: string[];
   coverImageUrl?: string | null;
   photoUrls: string[];
+  externalCoverImageUrl?: string | null;
+  externalPhotoUrls: string[];
   tags: string[];
   visibility: TravelVisibility;
   owner?: TravelAccountInterface | null;
@@ -130,8 +136,10 @@ export interface TravelPlaceRequestInterface {
   description?: string;
   openingHours?: string;
   specialNotes?: string;
-  coverImageUrl?: string;
-  photoUrls?: string[];
+  coverMediaId?: string | null;
+  photoMediaIds: string[];
+  coverImageUrl?: string | null;
+  photoUrls: string[];
   tags?: string[];
   visibility: TravelVisibility;
 }
@@ -141,14 +149,16 @@ export interface TravelReviewRequestInterface {
   headline?: string;
   body: string;
   visitedAt?: string;
-  photoUrls?: string[];
+  photoMediaIds: string[];
 }
 
 export interface TravelUploadedFileInterface {
+  id: string;
   key: string;
   url: string;
   contentType: string;
   filename: string;
+  expiresAt?: string | null;
 }
 
 export interface TravelSelectedPlaceInterface {

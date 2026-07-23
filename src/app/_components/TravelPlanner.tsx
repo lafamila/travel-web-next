@@ -124,6 +124,14 @@ function getPlaceImage(place: TravelPlaceInterface) {
   return place.coverImageUrl || place.photoUrls[0] || null;
 }
 
+function getExternalPlacePhotoUrls(place: TravelPlaceInterface) {
+  return place.externalPhotoUrls;
+}
+
+function getExternalPlaceCoverImageUrl(place: TravelPlaceInterface) {
+  return place.externalCoverImageUrl ?? null;
+}
+
 function getPlaceOwner(place: TravelPlaceInterface) {
   return place.owner?.displayName || place.owner?.name || place.ownerName || place.ownerLoginId || '나';
 }
@@ -193,6 +201,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [lookupQuery, setLookupQuery] = useState('');
   const [placeForm, setPlaceForm] = useState(DEFAULT_PLACE_FORM);
   const [placePhotoUrls, setPlacePhotoUrls] = useState<string[]>([]);
+  const [placeCoverMediaId, setPlaceCoverMediaId] = useState<string | null>(null);
+  const [placePhotoMediaIds, setPlacePhotoMediaIds] = useState<string[]>([]);
+  const [placeExternalCoverImageUrl, setPlaceExternalCoverImageUrl] =
+    useState<string | null>(null);
+  const [placeExternalPhotoUrls, setPlaceExternalPhotoUrls] = useState<string[]>([]);
   const [newPlaceFiles, setNewPlaceFiles] = useState<File[]>([]);
   const [reviewForm, setReviewForm] = useState(DEFAULT_REVIEW_FORM);
   const [reviewFiles, setReviewFiles] = useState<File[]>([]);
@@ -240,6 +253,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         longitude: nextCoords.longitude.toFixed(6),
       });
       setPlacePhotoUrls([]);
+      setPlaceCoverMediaId(null);
+      setPlacePhotoMediaIds([]);
+      setPlaceExternalCoverImageUrl(null);
+      setPlaceExternalPhotoUrls([]);
       setNewPlaceFiles([]);
       return;
     }
@@ -257,6 +274,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       visibility: place.visibility ?? 'public',
     });
     setPlacePhotoUrls(place.photoUrls);
+    setPlaceCoverMediaId(place.coverMediaId ?? null);
+    setPlacePhotoMediaIds(place.photoMediaIds);
+    setPlaceExternalCoverImageUrl(getExternalPlaceCoverImageUrl(place));
+    setPlaceExternalPhotoUrls(getExternalPlacePhotoUrls(place));
     setNewPlaceFiles([]);
   };
 
@@ -451,6 +472,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             category: mapPrimaryTypeToCategory(resolved.primaryType),
           });
           setPlacePhotoUrls(resolved.coverImageUrl ? [resolved.coverImageUrl] : []);
+          setPlaceCoverMediaId(null);
+          setPlacePhotoMediaIds([]);
+          setPlaceExternalCoverImageUrl(resolved.coverImageUrl ?? null);
+          setPlaceExternalPhotoUrls(
+            resolved.coverImageUrl ? [resolved.coverImageUrl] : [],
+          );
           setNewPlaceFiles([]);
         }
       } catch (err) {
@@ -504,8 +531,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     if (!files.length) {
       return [];
     }
-    const uploaded = await uploadTravelFiles(files, folder);
-    return uploaded.map((file) => file.url);
+    return uploadTravelFiles(files, folder);
   };
 
   const appendClipboardImages = (
@@ -522,13 +548,53 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setError(null);
   };
 
+  const removePlacePhoto = (photoIndex: number) => {
+    const removedMediaId = placePhotoMediaIds[photoIndex];
+    const externalPhotoIndex = photoIndex - placePhotoMediaIds.length;
+    const removedExternalUrl =
+      externalPhotoIndex >= 0
+        ? placeExternalPhotoUrls[externalPhotoIndex]
+        : undefined;
+    const nextMediaIds = removedMediaId
+      ? placePhotoMediaIds.filter((_, index) => index !== photoIndex)
+      : placePhotoMediaIds;
+    const nextExternalUrls = removedExternalUrl
+      ? placeExternalPhotoUrls.filter((_, index) => index !== externalPhotoIndex)
+      : placeExternalPhotoUrls;
+
+    setPlacePhotoUrls((prev) =>
+      prev.filter((_, index) => index !== photoIndex),
+    );
+    setPlacePhotoMediaIds(nextMediaIds);
+    setPlaceExternalPhotoUrls(nextExternalUrls);
+
+    if (removedMediaId === placeCoverMediaId) {
+      setPlaceCoverMediaId(nextMediaIds[0] ?? null);
+      setPlaceExternalCoverImageUrl(
+        nextMediaIds.length ? null : (nextExternalUrls[0] ?? null),
+      );
+    } else if (
+      removedExternalUrl &&
+      removedExternalUrl === placeExternalCoverImageUrl
+    ) {
+      setPlaceExternalCoverImageUrl(nextExternalUrls[0] ?? null);
+    }
+  };
+
   const handlePlaceSubmit = async () => {
     setIsSaving(true);
     setError(null);
 
     try {
-      const uploadedUrls = await uploadImageFiles(newPlaceFiles, 'places');
-      const mergedPhotoUrls = [...placePhotoUrls, ...uploadedUrls];
+      const uploadedFiles = await uploadImageFiles(newPlaceFiles, 'places');
+      const uploadedMediaIds = uploadedFiles.map((file) => file.id);
+      const mergedPhotoMediaIds = [...placePhotoMediaIds, ...uploadedMediaIds];
+      const coverMediaId =
+        placeCoverMediaId ??
+        (editorMode === 'create' || !placeExternalCoverImageUrl
+          ? mergedPhotoMediaIds[0]
+          : null) ??
+        null;
 
       const payload: TravelPlaceRequestInterface = {
         name: placeForm.name,
@@ -544,8 +610,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           .map((value) => value.trim())
           .filter(Boolean),
         visibility: placeForm.visibility,
-        photoUrls: mergedPhotoUrls,
-        coverImageUrl: mergedPhotoUrls[0],
+        coverMediaId,
+        photoMediaIds: mergedPhotoMediaIds,
+        coverImageUrl: placeExternalCoverImageUrl,
+        photoUrls: placeExternalPhotoUrls,
       };
 
       const place =
@@ -607,13 +675,13 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setError(null);
 
     try {
-      const uploadedUrls = await uploadImageFiles(reviewFiles, 'reviews');
+      const uploadedFiles = await uploadImageFiles(reviewFiles, 'reviews');
       const payload: TravelReviewRequestInterface = {
         rating: Number(reviewForm.rating),
         headline: reviewForm.headline || undefined,
         body: reviewForm.body,
         visitedAt: reviewForm.visitedAt || undefined,
-        photoUrls: uploadedUrls,
+        photoMediaIds: uploadedFiles.map((file) => file.id),
       };
 
       await createTravelReview(selectedPlaceId, payload);
@@ -874,8 +942,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       {(placePhotoUrls.length || newPlaceFiles.length) ? (
         <div className="space-y-3">
           <div className="grid grid-cols-3 gap-2.5">
-            {placePhotoUrls.map((url) => (
-              <div key={url} className="space-y-2">
+            {placePhotoUrls.map((url, index) => (
+              <div key={`${url}-${index}`} className="space-y-2">
                 <div
                   className="aspect-square rounded-xl border border-white/10 bg-cover bg-center"
                   style={{ backgroundImage: `url(${url})` }}
@@ -883,9 +951,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                 <button
                   type="button"
                   className="w-full rounded-full border border-white/10 px-3 py-1 text-xs text-white/65"
-                  onClick={() =>
-                    setPlacePhotoUrls((prev) => prev.filter((item) => item !== url))
-                  }
+                  onClick={() => removePlacePhoto(index)}
                 >
                   제거
                 </button>
