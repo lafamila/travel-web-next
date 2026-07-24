@@ -96,6 +96,7 @@ export function TravelMapBoard({
   const onMarkerClickRef = useRef(onMarkerClick);
   const onMarkerLongPressRef = useRef(onMarkerLongPress);
   const onBoundsChangeRef = useRef(onBoundsChange);
+  const geolocationTriggeredRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
 
   useEffect(() => {
@@ -122,13 +123,14 @@ export function TravelMapBoard({
       pitch: 0,
     });
     map.addControl(new NavigationControl(), 'bottom-right');
-    map.addControl(new GeolocateControl({
+    const geolocateControl = new GeolocateControl({
       positionOptions: { enableHighAccuracy: true },
       fitBoundsOptions: { maxZoom: 16 },
       trackUserLocation: true,
       showAccuracyCircle: true,
       showUserLocation: true,
-    }), 'bottom-right');
+    });
+    map.addControl(geolocateControl, 'bottom-right');
     mapRef.current = map;
 
     map.on('load', () => {
@@ -141,6 +143,10 @@ export function TravelMapBoard({
         neLat: b.getNorth(),
         neLng: b.getEast(),
       });
+      if (!geolocationTriggeredRef.current) {
+        geolocationTriggeredRef.current = true;
+        window.setTimeout(() => geolocateControl.trigger(), 0);
+      }
     });
     map.on('click', (event) => {
       onMapPickRef.current({
@@ -222,9 +228,19 @@ export function TravelMapBoard({
         }
       };
 
+      const raiseMarker = () => {
+        element.style.zIndex = '1000';
+      };
+
+      const lowerMarker = () => {
+        element.style.zIndex = selectedPlaceId === place.id ? '20' : '';
+        stopHold();
+      };
+
       element.addEventListener('mousedown', startHold);
       element.addEventListener('mouseup', stopHold);
-      element.addEventListener('mouseleave', stopHold);
+      element.addEventListener('mouseenter', raiseMarker);
+      element.addEventListener('mouseleave', lowerMarker);
       element.addEventListener('touchstart', startHold, { passive: true });
       element.addEventListener('touchend', stopHold);
       element.addEventListener('contextmenu', (event) => {

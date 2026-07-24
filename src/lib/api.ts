@@ -267,7 +267,22 @@ export async function addTravelImportFiles(id: string, files: File[]): Promise<T
 export async function processTravelImport(id: string) { await fetchJson(`/imports/${id}/process`, { method: "POST" }, "가져오기 처리를 시작하지 못했습니다."); return getTravelImport(id); }
 export async function patchTravelImportAsset(batchId: string, assetId: string, data: TravelImportAssetPatchInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/${assetId}`, { method: "PATCH", body: JSON.stringify({ role: data.role, exclusionReason: data.exclusionReason, clusterId: data.clusterId }) }, "사진 설정을 저장하지 못했습니다.")); }
 export async function patchTravelImportCluster(batchId: string, clusterId: string, data: TravelImportClusterPatchInterface) {
-  const body = { name: data.name, address: data.address, category: data.category, visibility: data.visibility, existingPlaceId: data.existingPlaceId, description: data.description, publishAction: data.publishAction || data.decision, latitude: data.latitude, longitude: data.longitude, representativeAssetId: data.representativeAssetId, mapLink: data.mapLink };
+  const body = {
+    name: data.name,
+    address: data.address,
+    category: data.category,
+    visibility: data.visibility,
+    existingPlaceId: data.existingPlaceId,
+    description: data.description,
+    openingHours: data.openingHours,
+    specialNotes: data.specialNotes,
+    tags: data.tags,
+    publishAction: data.publishAction || data.decision,
+    latitude: data.latitude,
+    longitude: data.longitude,
+    representativeAssetId: data.representativeAssetId,
+    mapLink: data.mapLink,
+  };
   return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/${clusterId}`, { method: "PATCH", body: JSON.stringify(body) }, "장소 후보를 저장하지 못했습니다."));
 }
 export async function mergeTravelImportClusters(batchId: string, clusterIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/merge`, { method: "POST", body: JSON.stringify({ clusterIds }) }, "장소 후보를 합치지 못했습니다.")); }

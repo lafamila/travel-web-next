@@ -14,6 +14,7 @@ import {
   MousePointer2,
   Search,
 } from 'lucide-react';
+import { ImageGalleryModal } from './ImageGalleryModal';
 import {
   createTravelPlace,
   createTravelReview,
@@ -42,6 +43,7 @@ import type {
 } from '@/lib/types';
 import { Button } from '@/components/ui/Button';
 import { useAuth } from '@/contexts/AuthContext';
+import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
 
 const TravelMapBoard = dynamic(
   () => import('./TravelMapBoard').then((module) => module.TravelMapBoard),
@@ -54,17 +56,6 @@ const TravelMapBoard = dynamic(
     ),
   },
 );
-
-const PLACE_CATEGORIES: Array<{ value: TravelPlaceCategory; label: string }> = [
-  { value: 'food', label: '맛집' },
-  { value: 'coffee', label: '카페' },
-  { value: 'bar', label: '술집' },
-  { value: 'culture', label: '문화' },
-  { value: 'nature', label: '자연' },
-  { value: 'shopping', label: '쇼핑' },
-  { value: 'stay', label: '숙소' },
-  { value: 'other', label: '기타' },
-];
 
 const MAP_LINK_HOSTS = new Set([
   'maps.app.goo.gl',
@@ -122,6 +113,25 @@ function mapPrimaryTypeToCategory(primaryType: string | null | undefined): Trave
 
 function getPlaceImage(place: TravelPlaceInterface) {
   return place.coverImageUrl || place.photoUrls[0] || null;
+}
+
+function uniqueImageUrls(...groups: Array<Array<string | null | undefined>>) {
+  return Array.from(
+    new Set(groups.flat().filter((value): value is string => Boolean(value))),
+  );
+}
+
+function getPlaceGalleryImages(place: TravelPlaceInterface) {
+  return uniqueImageUrls(
+    [place.coverImageUrl],
+    place.photoUrls,
+    [place.externalCoverImageUrl],
+    place.externalPhotoUrls,
+  );
+}
+
+function getReviewGalleryImages(review: TravelPlaceInterface['reviews'][number]) {
+  return uniqueImageUrls(review.photoUrls, review.externalPhotoUrls);
 }
 
 function getExternalPlacePhotoUrls(place: TravelPlaceInterface) {
@@ -209,6 +219,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [newPlaceFiles, setNewPlaceFiles] = useState<File[]>([]);
   const [reviewForm, setReviewForm] = useState(DEFAULT_REVIEW_FORM);
   const [reviewFiles, setReviewFiles] = useState<File[]>([]);
+  const [reviewComposerOpen, setReviewComposerOpen] = useState(false);
+  const [photoViewer, setPhotoViewer] = useState<{
+    images: string[];
+    index: number;
+    title: string;
+  } | null>(null);
   const [selectedPlaceIds, setSelectedPlaceIds] = useState<string[]>([]);
   const [multiSelectMode, setMultiSelectMode] = useState(false);
   const [tripStartLocation, setTripStartLocation] = useState('');
@@ -353,12 +369,14 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setSelectedPlaceId(null);
     setDraftPosition(coords);
     setEditorMode('create');
+    setReviewComposerOpen(false);
     syncPlaceForm(null, coords);
   };
 
   const openEditEditor = async (placeId: string) => {
     setDraftPosition(null);
     setEditorMode('edit');
+    setReviewComposerOpen(false);
     setSelectedPlaceId(placeId);
     try {
       const detail = await getTravelPlace(placeId);
@@ -385,6 +403,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setSelectedPlaceId(null);
     setReviewForm(DEFAULT_REVIEW_FORM);
     setReviewFiles([]);
+    setReviewComposerOpen(false);
     setNewPlaceFiles([]);
   };
 
@@ -687,6 +706,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       await createTravelReview(selectedPlaceId, payload);
       setReviewForm(DEFAULT_REVIEW_FORM);
       setReviewFiles([]);
+      setReviewComposerOpen(false);
       await loadTravelData(selectedPlaceId, selectedCourseId ?? undefined);
     } catch (reviewError) {
       setError(
@@ -845,7 +865,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                 }))
               }
             >
-              {PLACE_CATEGORIES.map((category) => (
+              {TRAVEL_PLACE_CATEGORIES.map((category) => (
                 <option key={category.value} value={category.value} className="bg-slate-950">
                   {category.label}
                 </option>
@@ -944,9 +964,16 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           <div className="grid grid-cols-3 gap-2.5">
             {placePhotoUrls.map((url, index) => (
               <div key={`${url}-${index}`} className="space-y-2">
-                <div
+                <button
+                  type="button"
                   className="aspect-square rounded-xl border border-white/10 bg-cover bg-center"
                   style={{ backgroundImage: `url(${url})` }}
+                  onClick={() => setPhotoViewer({
+                    images: placePhotoUrls,
+                    index,
+                    title: placeForm.name || '장소 사진',
+                  })}
+                  aria-label={`${placeForm.name || '장소'} 사진 ${index + 1} 크게 보기`}
                 />
                 <button
                   type="button"
@@ -985,7 +1012,17 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             </p>
           </div>
           {getPlaceImage(selectedPlace) ? (
-            <div className="aspect-video rounded-2xl border border-white/10 bg-cover bg-center" style={{ backgroundImage: `url(${getPlaceImage(selectedPlace)})` }} />
+            <button
+              type="button"
+              className="aspect-video w-full rounded-2xl border border-white/10 bg-cover bg-center"
+              style={{ backgroundImage: `url(${getPlaceImage(selectedPlace)})` }}
+              onClick={() => setPhotoViewer({
+                images: getPlaceGalleryImages(selectedPlace),
+                index: 0,
+                title: selectedPlace.name,
+              })}
+              aria-label={`${selectedPlace.name} 사진 크게 보기`}
+            />
           ) : null}
           <dl className="grid gap-3 text-sm">
             <div><dt className="text-white/40">주소</dt><dd className="mt-1 text-white/75">{selectedPlace.address || '주소 없음'}</dd></div>
@@ -999,93 +1036,172 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
       {editorMode === 'edit' && selectedPlace ? (
         <div className="space-y-3 border-t border-white/10 pt-3">
-          <div className="space-y-1">
-            <h3 className="font-medium text-white">후기 추가</h3>
-          </div>
-
-          <div className="grid gap-3">
-            <div className="grid gap-2.5 sm:grid-cols-[96px_1fr]">
-              <label className="text-sm text-white/60">
-                별점
-                <input
-                  type="number"
-                  min="1"
-                  max="5"
-                  className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-                  value={reviewForm.rating}
-                  onChange={(event) => setReviewForm((prev) => ({ ...prev, rating: event.target.value }))}
-                />
-              </label>
-              <label className="text-sm text-white/60">
-                한줄 요약
-                <input
-                  className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-                  value={reviewForm.headline}
-                  onChange={(event) => setReviewForm((prev) => ({ ...prev, headline: event.target.value }))}
-                />
-              </label>
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <h3 className="font-medium text-white">후기</h3>
+              <p className="mt-0.5 text-xs text-white/40">
+                {selectedPlace.reviews.length}개의 방문 기록
+              </p>
             </div>
-
-            <label className="text-sm text-white/60">
-              방문일
-              <input
-                type="date"
-                className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-                value={reviewForm.visitedAt}
-                onChange={(event) => setReviewForm((prev) => ({ ...prev, visitedAt: event.target.value }))}
-              />
-            </label>
-
-            <label className="text-sm text-white/60">
-              후기 내용
-              <textarea
-                className="mt-1 min-h-[78px] w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-                value={reviewForm.body}
-                onChange={(event) => setReviewForm((prev) => ({ ...prev, body: event.target.value }))}
-              />
-            </label>
-
-            <label
-              className="rounded-xl border border-dashed border-white/10 bg-white/[0.03] p-3 text-sm text-white/60 outline-none transition focus:border-sky-300/45 focus:bg-sky-300/5"
-              tabIndex={0}
-              onPaste={(event) => appendClipboardImages(event, setReviewFiles)}
-            >
-              후기 사진 업로드
-              <span className="ml-2 text-xs text-white/40">
-                파일 선택 또는 이미지 붙여넣기
-              </span>
-              <input
-                type="file"
-                multiple
-                accept="image/*"
-                className="mt-2 block w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white file:mr-3 file:rounded-full file:border-0 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-950"
-                onChange={(event) =>
-                  setReviewFiles(Array.from(event.target.files ?? []))
-                }
-              />
-            </label>
+            {!reviewComposerOpen ? (
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => setReviewComposerOpen(true)}
+              >
+                후기 추가
+              </Button>
+            ) : null}
           </div>
 
           {selectedPlace.reviews.length ? (
-            <div className="space-y-2">
-              {selectedPlace.reviews.slice(0, 2).map((review) => (
-                <div key={review.id} className="rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70">
-                  <div className="flex items-center justify-between">
-                    <span>{review.headline || '제목 없는 후기'}</span>
-                    <span>{'★'.repeat(review.rating)}</span>
-                  </div>
-                  <p className="mt-1 text-xs text-white/35">
-                    {review.author?.displayName || review.author?.name || review.authorName || review.authorLoginId || '작성자'}
-                  </p>
-                  <p className="mt-2 text-white/55">{review.body}</p>
-                </div>
-              ))}
+            <div className="space-y-2.5">
+              {selectedPlace.reviews.map((review) => {
+                const reviewImages = getReviewGalleryImages(review);
+                const visibleImages = reviewImages.length > 3
+                  ? reviewImages.slice(0, 2)
+                  : reviewImages.slice(0, 3);
+
+                return (
+                  <article key={review.id} className="rounded-xl border border-white/10 bg-white/5 p-3 text-sm text-white/70">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <h4 className="truncate font-medium text-white">
+                          {review.headline || '제목 없는 후기'}
+                        </h4>
+                        <p className="mt-1 text-xs text-white/35">
+                          {review.author?.displayName || review.author?.name || review.authorName || review.authorLoginId || '작성자'}
+                          {review.visitedAt ? ` · ${review.visitedAt}` : ''}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-amber-300">{'★'.repeat(review.rating)}</span>
+                    </div>
+                    <p className="mt-2 whitespace-pre-wrap text-white/60">{review.body}</p>
+
+                    {reviewImages.length ? (
+                      <div className="mt-3 grid grid-cols-3 gap-2">
+                        {visibleImages.map((url, index) => (
+                          <button
+                            type="button"
+                            key={`${review.id}-${url}`}
+                            className="aspect-square rounded-md border border-white/10 bg-cover bg-center"
+                            style={{ backgroundImage: `url(${url})` }}
+                            onClick={() => setPhotoViewer({
+                              images: reviewImages,
+                              index,
+                              title: review.headline || `${selectedPlace.name} 후기`,
+                            })}
+                            aria-label={`후기 사진 ${index + 1} 크게 보기`}
+                          />
+                        ))}
+                        {reviewImages.length > 3 ? (
+                          <button
+                            type="button"
+                            className="grid aspect-square place-items-center rounded-md border border-white/10 bg-white/10 text-sm font-semibold text-white/65"
+                            onClick={() => setPhotoViewer({
+                              images: reviewImages,
+                              index: 2,
+                              title: review.headline || `${selectedPlace.name} 후기`,
+                            })}
+                            aria-label={`나머지 후기 사진 ${reviewImages.length - 2}장 보기`}
+                          >
+                            ...+{reviewImages.length - 2}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                  </article>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="rounded-xl border border-dashed border-white/10 px-3 py-5 text-center text-sm text-white/35">
+              등록된 후기가 없습니다.
+            </p>
+          )}
+
+          {reviewComposerOpen ? (
+            <div className="grid gap-3 rounded-xl border border-sky-300/20 bg-sky-300/5 p-3">
+              <h4 className="font-medium text-white">후기 추가</h4>
+              <div className="grid gap-2.5 sm:grid-cols-[96px_1fr]">
+                <label className="text-sm text-white/60">
+                  별점
+                  <input
+                    type="number"
+                    min="1"
+                    max="5"
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
+                    value={reviewForm.rating}
+                    onChange={(event) => setReviewForm((prev) => ({ ...prev, rating: event.target.value }))}
+                  />
+                </label>
+                <label className="text-sm text-white/60">
+                  한줄 요약
+                  <input
+                    className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
+                    value={reviewForm.headline}
+                    onChange={(event) => setReviewForm((prev) => ({ ...prev, headline: event.target.value }))}
+                  />
+                </label>
+              </div>
+
+              <label className="text-sm text-white/60">
+                방문일
+                <input
+                  type="date"
+                  className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
+                  value={reviewForm.visitedAt}
+                  onChange={(event) => setReviewForm((prev) => ({ ...prev, visitedAt: event.target.value }))}
+                />
+              </label>
+
+              <label className="text-sm text-white/60">
+                후기 내용
+                <textarea
+                  className="mt-1 min-h-[78px] w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
+                  value={reviewForm.body}
+                  onChange={(event) => setReviewForm((prev) => ({ ...prev, body: event.target.value }))}
+                />
+              </label>
+
+              <label
+                className="rounded-xl border border-dashed border-white/10 bg-white/[0.03] p-3 text-sm text-white/60 outline-none transition focus:border-sky-300/45 focus:bg-sky-300/5"
+                tabIndex={0}
+                onPaste={(event) => appendClipboardImages(event, setReviewFiles)}
+              >
+                후기 사진 업로드
+                <span className="ml-2 text-xs text-white/40">
+                  파일 선택 또는 이미지 붙여넣기
+                </span>
+                <input
+                  type="file"
+                  multiple
+                  accept="image/*"
+                  className="mt-2 block w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white file:mr-3 file:rounded-full file:border-0 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-950"
+                  onChange={(event) =>
+                    setReviewFiles(Array.from(event.target.files ?? []))
+                  }
+                />
+              </label>
+
+              <div className="flex gap-2">
+                <Button variant="secondary" onClick={() => void handleReviewSubmit()} disabled={isSaving}>
+                  후기 저장
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => {
+                    setReviewComposerOpen(false);
+                    setReviewForm(DEFAULT_REVIEW_FORM);
+                    setReviewFiles([]);
+                  }}
+                  disabled={isSaving}
+                >
+                  취소
+                </Button>
+              </div>
             </div>
           ) : null}
-
-          <Button variant="secondary" onClick={() => void handleReviewSubmit()} disabled={isSaving}>
-            후기 저장
-          </Button>
         </div>
       ) : null}
     </div>
@@ -1490,6 +1606,18 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             travel data loading...
           </div>
         </div>
+      ) : null}
+
+      {photoViewer ? (
+        <ImageGalleryModal
+          images={photoViewer.images}
+          index={photoViewer.index}
+          title={photoViewer.title}
+          onIndexChange={(index) => setPhotoViewer((current) => (
+            current ? { ...current, index } : current
+          ))}
+          onClose={() => setPhotoViewer(null)}
+        />
       ) : null}
     </div>
   );

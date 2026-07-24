@@ -305,6 +305,9 @@ export interface TravelImportClusterInterface {
     category?: TravelPlaceCategory | null;
     address?: string | null;
     description?: string | null;
+    openingHours?: string | null;
+    specialNotes?: string | null;
+    tags?: string[];
     visibility?: TravelVisibility | null;
   };
   geocodingStatus?: "idle" | "pending" | "resolved" | "failed" | null;
@@ -386,7 +389,13 @@ export type TravelImportAssetPatchInterface = Partial<Pick<TravelImportAssetInte
 
 export type TravelImportClusterPatchInterface = Partial<Pick<TravelImportClusterInterface,
   "name" | "address" | "category" | "visibility" | "existingPlaceId" | "latitude" | "longitude" | "representativeAssetId" | "decision" | "mapLink"
->> & { description?: string | null; publishAction?: TravelImportClusterDecision };
+>> & {
+  description?: string | null;
+  openingHours?: string | null;
+  specialNotes?: string | null;
+  tags?: string[];
+  publishAction?: TravelImportClusterDecision;
+};
 
 export interface TravelImportClusterCreateRequestInterface {
   assetIds: string[];
@@ -394,6 +403,9 @@ export interface TravelImportClusterCreateRequestInterface {
   category: TravelPlaceCategory;
   address?: string | null;
   description?: string | null;
+  openingHours?: string | null;
+  specialNotes?: string | null;
+  tags?: string[];
   visibility: TravelVisibility;
   latitude?: number | null;
   longitude?: number | null;

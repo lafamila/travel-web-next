@@ -3,6 +3,11 @@
 import { useMemo, useState } from "react";
 import { ExternalLink, LocateFixed, MapPin, Pencil, Plus, Save, Search, Trash2 } from "lucide-react";
 import { getTravelImportAssetThumbnailUrl } from "@/lib/api";
+import {
+  TRAVEL_IMPORT_DECISIONS,
+  TRAVEL_PLACE_CATEGORIES,
+  TRAVEL_VISIBILITY_OPTIONS,
+} from "@/lib/travelOptions";
 import type { TravelImportAssetInterface, TravelImportClusterInterface, TravelImportClusterPatchInterface, TravelImportReviewDraftInterface, TravelMapLinkResolutionInterface, TravelPlaceInterface } from "@/lib/types";
 
 interface ImportPlaceInspectorProps {
@@ -18,8 +23,6 @@ interface ImportPlaceInspectorProps {
   onEditReview: (draft: TravelImportReviewDraftInterface) => void;
   onDeleteReview: (draft: TravelImportReviewDraftInterface) => void;
 }
-
-const categories = ["food", "coffee", "bar", "culture", "nature", "shopping", "stay", "other"] as const;
 
 export function ImportPlaceInspector(props: ImportPlaceInspectorProps) {
   if (!props.cluster) return <aside className="import-inspector import-panel-empty"><MapPin size={24} /><p>지도 또는 사진에서 장소 후보를 선택하세요.</p></aside>;
@@ -47,10 +50,14 @@ function SelectedPlaceInspector({ cluster, assets, reviewDrafts, places, busy, e
   const [draft, setDraft] = useState<TravelImportClusterPatchInterface>({
     name: cluster.name || "", address: cluster.address || "", category: cluster.category, visibility: cluster.visibility,
     description: cluster.draft.description || "",
+    openingHours: cluster.draft.openingHours || "",
+    specialNotes: cluster.draft.specialNotes || "",
+    tags: cluster.draft.tags || [],
     latitude: cluster.latitude, longitude: cluster.longitude, representativeAssetId: cluster.representativeAssetId || null,
     decision: cluster.decision, existingPlaceId: cluster.existingPlaceId || null, mapLink: cluster.mapLink || "",
   });
   const [placeQuery, setPlaceQuery] = useState("");
+  const [tagText, setTagText] = useState((cluster.draft.tags || []).join(", "));
   const [enrichError, setEnrichError] = useState("");
   const [enriching, setEnriching] = useState(false);
   const clusterAssets = assets.filter((asset) => cluster.assetIds.includes(asset.id));
@@ -78,14 +85,17 @@ function SelectedPlaceInspector({ cluster, assets, reviewDrafts, places, busy, e
 
   return (
     <aside className="import-inspector">
-      <div className="import-panel-heading"><div><span className="import-eyebrow">Place inspector</span><h2>{cluster.name || "이름 없는 장소"}</h2></div><span className="import-cluster-id">#{cluster.id.slice(0, 6)}</span></div>
+      <div className="import-panel-heading"><div><span className="import-eyebrow">장소 정보</span><h2>{cluster.name || "이름 없는 장소"}</h2></div><span className="import-cluster-id">#{cluster.id.slice(0, 6)}</span></div>
       <div className="import-inspector-scroll">
         <div className="import-form-grid">
-          <label className="span-2">장소 이름<input value={String(draft.name || "")} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
+          <label className="span-2">장소명<input value={String(draft.name || "")} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>
           <label className="span-2">주소<input value={String(draft.address || "")} onChange={(event) => setDraft({ ...draft, address: event.target.value })} /></label>
           <label className="span-2">설명<textarea rows={3} value={String(draft.description || "")} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></label>
-          <label>카테고리<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value as TravelImportClusterInterface["category"] })}>{categories.map((category) => <option value={category} key={category}>{category}</option>)}</select></label>
-          <label>공개 범위<select value={draft.visibility} onChange={(event) => setDraft({ ...draft, visibility: event.target.value as "public" | "private" })}><option value="public">public</option><option value="private">private</option></select></label>
+          <label className="span-2">운영시간<textarea rows={2} value={String(draft.openingHours || "")} onChange={(event) => setDraft({ ...draft, openingHours: event.target.value })} /></label>
+          <label className="span-2">특이사항<textarea rows={3} value={String(draft.specialNotes || "")} onChange={(event) => setDraft({ ...draft, specialNotes: event.target.value })} /></label>
+          <label className="span-2">태그<input value={tagText} placeholder="쉼표로 구분" onChange={(event) => setTagText(event.target.value)} /></label>
+          <label>카테고리<select value={draft.category} onChange={(event) => setDraft({ ...draft, category: event.target.value as TravelImportClusterInterface["category"] })}>{TRAVEL_PLACE_CATEGORIES.map((category) => <option value={category.value} key={category.value}>{category.label}</option>)}</select></label>
+          <label>공개 범위<select value={draft.visibility} onChange={(event) => setDraft({ ...draft, visibility: event.target.value as "public" | "private" })}>{TRAVEL_VISIBILITY_OPTIONS.map((option) => <option value={option.value} key={option.value}>{option.label}</option>)}</select></label>
           <label>위도<input type="number" step="any" value={draft.latitude} onChange={(event) => setDraft({ ...draft, latitude: Number(event.target.value) })} /></label>
           <label>경도<input type="number" step="any" value={draft.longitude} onChange={(event) => setDraft({ ...draft, longitude: Number(event.target.value) })} /></label>
         </div>
@@ -112,7 +122,7 @@ function SelectedPlaceInspector({ cluster, assets, reviewDrafts, places, busy, e
         <section className="import-inspector-section">
           <div className="import-section-title">게시 방식</div>
           <div className="import-segmented">
-            {(["create", "merge", "skip"] as const).map((decision) => <button type="button" key={decision} className={draft.decision === decision ? "is-active" : ""} onClick={() => setDraft({ ...draft, decision })}>{decision}</button>)}
+            {TRAVEL_IMPORT_DECISIONS.map((decision) => <button type="button" key={decision.value} className={draft.decision === decision.value ? "is-active" : ""} onClick={() => setDraft({ ...draft, decision: decision.value })}>{decision.label}</button>)}
           </div>
           {draft.decision === "merge" && (
             <div className="import-place-search">
@@ -150,7 +160,7 @@ function SelectedPlaceInspector({ cluster, assets, reviewDrafts, places, busy, e
 
         {(cluster.warnings?.length || 0) > 0 && <div className="import-warning-box">{cluster.warnings?.map((warning) => <p key={warning}>{readableWarning(warning, assets, reviewDrafts)}</p>)}</div>}
       </div>
-      <button type="button" className="import-inspector-save" onClick={() => void onSave(draft)} disabled={busy}><Save size={15} /> 장소 초안 저장</button>
+      <button type="button" className="import-inspector-save" onClick={() => void onSave({ ...draft, tags: tagText.split(",").map((tag) => tag.trim()).filter(Boolean) })} disabled={busy}><Save size={15} /> 장소 초안 저장</button>
     </aside>
   );
 }
