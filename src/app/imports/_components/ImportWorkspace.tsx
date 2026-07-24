@@ -4,14 +4,14 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } fro
 import { Archive, CheckCircle2, ChevronLeft, CircleAlert, Download, FileJson, FolderOpen, LoaderCircle, Merge, Play, Plus, RefreshCw, Save, Scissors, Trash2, Upload, X } from "lucide-react";
 import {
   addTravelImportFiles, createTravelImport, deleteTravelImport, getTravelImport, getTravelImportManifest,
-  assignTravelImportAssets, createTravelImportCluster, getTravelImports, getTravelPlaces, mergeTravelImportClusters, patchTravelImportAsset, patchTravelImportCluster,
+  assignTravelImportAssets, createTravelImportCluster, createTravelImportReviewDraft, deleteTravelImportReviewDraft, getTravelImports, getTravelPlaces, mergeTravelImportClusters, patchTravelImportAsset, patchTravelImportCluster,
   processTravelImport, publishTravelImport, resolveTravelMapLink, splitTravelImportCluster, validateTravelImport,
-  unassignTravelImportAssets,
+  unassignTravelImportAssets, updateTravelImportReviewDraft,
 } from "@/lib/api";
 import type {
   TravelImportAssetPatchInterface, TravelImportAssetRole, TravelImportBatchInterface, TravelImportBatchSummaryInterface,
   TravelImportClusterCreateRequestInterface, TravelImportClusterPatchInterface, TravelImportExclusionReason, TravelImportManifestInterface, TravelImportValidationInterface,
-  TravelPlaceInterface,
+  TravelImportReviewDraftInterface, TravelImportReviewDraftRequestInterface, TravelPlaceInterface,
 } from "@/lib/types";
 import { ImportClusterMap } from "./ImportClusterMap";
 import { ImportContactSheet } from "./ImportContactSheet";
@@ -34,6 +34,18 @@ function progressOf(batch: TravelImportBatchSummaryInterface | TravelImportBatch
   return batch.counts?.total ? Math.round((batch.counts.processed || 0) / batch.counts.total * 100) : 0;
 }
 
+function reviewDraftSummary(draft: TravelImportReviewDraftInterface) {
+  const text = draft.headline?.trim() || draft.body?.trim();
+  return text ? text.slice(0, 36) : `후기 초안 #${draft.id.slice(0, 6)}`;
+}
+
+function humanizeValidationMessage(message: string, batch: TravelImportBatchInterface) {
+  let readable = message;
+  for (const asset of batch.assets) readable = readable.split(asset.id).join(asset.filename);
+  for (const draft of batch.reviewDrafts) readable = readable.split(draft.id).join(reviewDraftSummary(draft));
+  return readable;
+}
+
 export function ImportWorkspace() {
   const { user } = useAuth();
   const [summaries, setSummaries] = useState<TravelImportBatchSummaryInterface[]>([]);
@@ -41,6 +53,7 @@ export function ImportWorkspace() {
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
   const [selectedClusterIds, setSelectedClusterIds] = useState<string[]>([]);
   const [selectedAssetIds, setSelectedAssetIds] = useState<string[]>([]);
+  const [reviewEditor, setReviewEditor] = useState<{ clusterId: string; reviewId: string | null } | null>(null);
   const [assetViewMode, setAssetViewMode] = useState<"all" | "cluster" | "unassigned">("all");
   const [places, setPlaces] = useState<TravelPlaceInterface[]>([]);
   const [loading, setLoading] = useState(true);
@@ -103,7 +116,16 @@ export function ImportWorkspace() {
   }, [batch, loadBatch]);
 
   const selectedCluster = batch?.clusters.find((cluster) => cluster.id === selectedClusterIds[0]) || null;
-  const localReviewWarnings = useMemo(() => batch?.assets.filter((asset) => asset.role === "review" && (!asset.review?.rating || !asset.review?.body?.trim())).map((asset) => asset.id) || [], [batch]);
+  const activeReviewDraft = reviewEditor?.reviewId ? batch?.reviewDrafts.find((draft) => draft.id === reviewEditor.reviewId) || null : null;
+  const localReviewWarnings = useMemo(
+    () => batch?.reviewDrafts.filter((draft) => !draft.rating || !draft.body?.trim()) || [],
+    [batch],
+  );
+  const displayValidation = useMemo(() => batch?.validation ? {
+    ...batch.validation,
+    errors: batch.validation.errors.map((message) => humanizeValidationMessage(message, batch)),
+    warnings: batch.validation.warnings.map((message) => humanizeValidationMessage(message, batch)),
+  } : null, [batch]);
   const manageablePlaces = useMemo(
     () => places.filter((place) => user?.permission === "superadmin" || place.ownerAccountId === user?.accountId),
     [places, user],
@@ -136,20 +158,10 @@ export function ImportWorkspace() {
           role,
           exclusionReason: role === "excluded" ? (asset?.isScreenshot ? "screenshot" : exclusionReason || "other") : null,
         };
-        if (role === "review" && !asset?.review?.visitedAt) patch.review = { ...asset?.review, visitedAt: asset?.capturedAt || null };
         return patchTravelImportAsset(batch.id, assetId, patch);
       }));
       replaceBatch(await getTravelImport(batch.id));
       setNotice(`${updated.length}장의 역할을 ${role}(으)로 변경했습니다.`);
-    });
-  };
-
-  const patchAsset = async (assetId: string, patch: TravelImportAssetPatchInterface) => {
-    if (!batch) return;
-    await run("asset", async () => {
-      const updated = await patchTravelImportAsset(batch.id, assetId, patch);
-      replaceBatch(updated);
-      setNotice("사진 초안을 저장했습니다.");
     });
   };
 
@@ -167,6 +179,7 @@ export function ImportWorkspace() {
       ? current.includes(clusterId) ? current.filter((id) => id !== clusterId) : [...current, clusterId]
       : [clusterId]);
     setSelectedAssetIds([]);
+    setReviewEditor(null);
     if (!additive) setAssetViewMode("cluster");
   };
 
@@ -177,7 +190,44 @@ export function ImportWorkspace() {
   const clearClusterSelection = () => {
     setSelectedClusterIds([]);
     setSelectedAssetIds([]);
+    setReviewEditor(null);
     setAssetViewMode((current) => current === "unassigned" ? current : "all");
+  };
+
+  const addReviewDraft = () => {
+    if (!batch || !selectedCluster) return;
+    setSelectedAssetIds([]);
+    setReviewEditor({ clusterId: selectedCluster.id, reviewId: null });
+    setAssetViewMode("cluster");
+  };
+
+  const editReviewDraft = (draft: TravelImportReviewDraftInterface) => {
+    if (!batch) return;
+    const availableAssetIds = draft.assetIds.filter((assetId) => batch.assets.some((asset) => asset.id === assetId));
+    setSelectedAssetIds(availableAssetIds);
+    setReviewEditor({ clusterId: draft.clusterId, reviewId: draft.id });
+    setAssetViewMode("cluster");
+  };
+
+  const saveReviewDraft = async (data: TravelImportReviewDraftRequestInterface) => {
+    if (!batch || !reviewEditor) return;
+    await run("review", async () => {
+      const updated = reviewEditor.reviewId
+        ? await updateTravelImportReviewDraft(batch.id, reviewEditor.reviewId, data)
+        : await createTravelImportReviewDraft(batch.id, reviewEditor.clusterId, data);
+      replaceBatch(updated);
+      setReviewEditor(null);
+      setNotice(reviewEditor.reviewId ? "후기 초안을 저장했습니다." : "후기 초안을 추가했습니다.");
+    });
+  };
+
+  const removeReviewDraft = (draft: TravelImportReviewDraftInterface) => {
+    if (!batch || !window.confirm(`"${reviewDraftSummary(draft)}" 초안을 삭제할까요?`)) return;
+    void run("review-delete", async () => {
+      replaceBatch(await deleteTravelImportReviewDraft(batch.id, draft.id));
+      if (reviewEditor?.reviewId === draft.id) setReviewEditor(null);
+      setNotice("후기 초안을 삭제했습니다.");
+    });
   };
 
   const unassignSelectedAssets = () => {
@@ -256,15 +306,18 @@ export function ImportWorkspace() {
     if (!batch) return;
     void run("validate", async () => {
       const result = await validateTravelImport(batch.id);
-      const incompleteWarnings = localReviewWarnings.filter((assetId) => !result.incompleteReviewAssetIds?.includes(assetId)).map((assetId) => {
-        const asset = batch.assets.find((item) => item.id === assetId);
-        return `${asset?.filename || assetId}: 후기 초안의 평점, 본문 또는 방문일이 비어 있습니다.`;
-      });
+      const incompleteWarnings = localReviewWarnings
+        .filter((draft) => !result.incompleteReviewDraftIds?.includes(draft.id))
+        .map((draft) => `${reviewDraftSummary(draft)}: 평점 또는 본문이 비어 있습니다.`);
       const validation: TravelImportValidationInterface = {
         ...result,
         valid: result.valid,
-        warnings: [...result.warnings, ...incompleteWarnings.filter((warning) => !result.warnings.includes(warning))],
-        incompleteReviewAssetIds: [...new Set([...(result.incompleteReviewAssetIds || []), ...localReviewWarnings])],
+        errors: result.errors.map((message) => humanizeValidationMessage(message, batch)),
+        warnings: [
+          ...result.warnings.map((message) => humanizeValidationMessage(message, batch)),
+          ...incompleteWarnings.filter((warning) => !result.warnings.includes(warning)),
+        ],
+        incompleteReviewDraftIds: [...new Set([...(result.incompleteReviewDraftIds || []), ...localReviewWarnings.map((draft) => draft.id)])],
       };
       setBatch({ ...batch, validation });
       setNotice(validation.valid && !validation.warnings.length ? "검증을 통과했습니다." : `검증 결과: 오류 ${validation.errors.length}개 · 경고 ${validation.warnings.length}개`);
@@ -306,7 +359,7 @@ export function ImportWorkspace() {
       <aside className={`import-batch-sidebar${selectedBatchId ? " has-selection" : ""}`}>
         <div className="import-sidebar-header"><div><span className="import-eyebrow">Photo pipeline</span><h1>가져오기 배치</h1></div><button type="button" className="import-icon-button" onClick={() => setSourceOpen(true)} aria-label="새 배치"><Plus size={17} /></button></div>
         <div className="import-batch-list">
-          {summaries.map((item) => <BatchListItem key={item.id} batch={item} active={item.id === selectedBatchId} onClick={() => { setSelectedClusterIds([]); setSelectedAssetIds([]); setAssetViewMode("all"); void loadBatch(item.id); }} />)}
+          {summaries.map((item) => <BatchListItem key={item.id} batch={item} active={item.id === selectedBatchId} onClick={() => { setSelectedClusterIds([]); setSelectedAssetIds([]); setReviewEditor(null); setAssetViewMode("all"); void loadBatch(item.id); }} />)}
           {!summaries.length && <div className="import-sidebar-empty"><Archive size={24} /><p>아직 배치가 없습니다.</p><button type="button" onClick={() => setSourceOpen(true)}>첫 배치 만들기</button></div>}
         </div>
       </aside>
@@ -324,7 +377,7 @@ export function ImportWorkspace() {
               </div>
               <ImportClusterMap clusters={batch.clusters} selectedClusterIds={selectedClusterIds} onSelect={selectCluster} onClearSelection={clearClusterSelection} />
             </section>
-            <ImportContactSheet batchId={batch.id} assets={batch.assets} selectedIds={selectedAssetIds} onSelectionChange={selectAssets} onAssignRole={assignRole} onUnassign={unassignSelectedAssets} onPatchAsset={patchAsset} scopeClusterId={selectedCluster?.id} scopeClusterName={selectedCluster?.name} onClearClusterScope={clearClusterSelection} onViewModeChange={setAssetViewMode} busy={Boolean(busy)} validation={batch.validation} />
+            <ImportContactSheet batchId={batch.id} assets={batch.assets} reviewDrafts={batch.reviewDrafts} editingReviewDraft={reviewEditor ? activeReviewDraft : undefined} isCreatingReviewDraft={Boolean(reviewEditor && !reviewEditor.reviewId)} selectedIds={selectedAssetIds} onSelectionChange={selectAssets} onAssignRole={assignRole} onUnassign={unassignSelectedAssets} onSaveReviewDraft={saveReviewDraft} onCancelReviewDraft={() => setReviewEditor(null)} scopeClusterId={selectedCluster?.id} scopeClusterName={selectedCluster?.name} onClearClusterScope={clearClusterSelection} onViewModeChange={setAssetViewMode} busy={Boolean(busy)} validation={displayValidation} />
           </>
         ) : (
           <div className="import-main-empty"><FolderOpen size={30} /><h2>사진 가져오기 시작</h2><p>{isDevelopment ? "서버 allowlist 안의 로컬 디렉터리를 지정하세요." : "사진, 영상 또는 ZIP을 한 번에 추가하세요."}</p><button type="button" className="import-primary-button" onClick={() => setSourceOpen(true)}><Plus size={15} /> 새 배치</button></div>
@@ -334,7 +387,7 @@ export function ImportWorkspace() {
       {assetViewMode === "unassigned" && batch ? (
         <ImportUnassignedInspector selectedAssets={batch.assets.filter((asset) => selectedAssetIds.includes(asset.id))} clusters={batch.clusters} places={manageablePlaces} busy={Boolean(busy)} onAssign={assignSelectedAssets} onCreate={createClusterFromAssets} onEnrich={resolveTravelMapLink} />
       ) : (
-        <ImportPlaceInspector cluster={selectedCluster} assets={batch?.assets || []} places={manageablePlaces} busy={Boolean(busy)} onSave={patchCluster} onEnrich={resolveTravelMapLink} />
+        <ImportPlaceInspector cluster={selectedCluster} assets={batch?.assets || []} reviewDrafts={batch?.reviewDrafts || []} places={manageablePlaces} busy={Boolean(busy)} editingReviewId={reviewEditor?.reviewId} onSave={patchCluster} onEnrich={resolveTravelMapLink} onAddReview={addReviewDraft} onEditReview={editReviewDraft} onDeleteReview={removeReviewDraft} />
       )}
 
       {batch && <ActionBar batch={batch} busy={busy} reviewWarningCount={localReviewWarnings.length} onSave={saveDraft} onValidate={validate} onProcess={process} onPublish={publish} onManifest={openManifest} onDelete={removeBatch} />}

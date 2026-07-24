@@ -229,10 +229,25 @@ export type TravelImportExclusionReason = "raw" | "video" | "missing_gps" | "scr
 export type TravelImportClusterDecision = "create" | "merge" | "skip";
 
 export interface TravelImportReviewDraftInterface {
-  rating?: number | null;
-  headline?: string | null;
-  body?: string | null;
-  visitedAt?: string | null;
+  id: string;
+  batchId: string;
+  clusterId: string;
+  rating: number | null;
+  headline: string | null;
+  body: string | null;
+  visitedAt: string | null;
+  assetIds: string[];
+  publishedReviewId: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TravelImportReviewDraftRequestInterface {
+  rating: number | null;
+  headline: string | null;
+  body: string | null;
+  visitedAt: string | null;
+  assetIds: string[];
 }
 
 export interface TravelImportAssetInterface {
@@ -260,7 +275,6 @@ export interface TravelImportAssetInterface {
   previewAvailable?: boolean;
   thumbnailAvailable?: boolean;
   metadata?: Record<string, unknown> | null;
-  review?: TravelImportReviewDraftInterface | null;
   warnings?: string[];
   updatedAt?: string;
 }
@@ -302,7 +316,7 @@ export interface TravelImportValidationInterface {
   valid: boolean;
   errors: string[];
   warnings: string[];
-  incompleteReviewAssetIds?: string[];
+  incompleteReviewDraftIds?: string[];
   validatedAt?: string | null;
 }
 
@@ -335,6 +349,7 @@ export interface TravelImportBatchInterface {
   publishEnabled: boolean;
   assets: TravelImportAssetInterface[];
   clusters: TravelImportClusterInterface[];
+  reviewDrafts: TravelImportReviewDraftInterface[];
   validation?: TravelImportValidationInterface | null;
   manifest?: Record<string, unknown> | null;
   jobs?: Array<{ id: string; type: string; status: string; progress: TravelImportProgressInterface; attempts?: number; error?: string | null; createdAt?: string; completedAt?: string | null }>;
@@ -366,7 +381,7 @@ export interface TravelImportCreateRequestInterface {
 }
 
 export type TravelImportAssetPatchInterface = Partial<Pick<TravelImportAssetInterface,
-  "role" | "exclusionReason" | "clusterId" | "review"
+  "role" | "exclusionReason" | "clusterId"
 >>;
 
 export type TravelImportClusterPatchInterface = Partial<Pick<TravelImportClusterInterface,
@@ -393,6 +408,7 @@ export interface TravelImportManifestInterface {
   batch: { id: string; [key: string]: unknown };
   assets?: unknown[];
   clusters?: unknown[];
+  reviewDrafts?: TravelImportReviewDraftInterface[];
   [key: string]: unknown;
 }
 

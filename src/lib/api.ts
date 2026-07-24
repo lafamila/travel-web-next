@@ -17,6 +17,8 @@ import type {
   TravelImportClusterPatchInterface,
   TravelImportCreateRequestInterface,
   TravelImportManifestInterface,
+  TravelImportReviewDraftInterface,
+  TravelImportReviewDraftRequestInterface,
   TravelImportValidationInterface,
   TravelServiceApplicationInterface,
   TravelPlaceInterface,
@@ -90,9 +92,10 @@ async function fetchVoid(path: string, init?: RequestInit, fallback = "요청에
 
 type RawImportAsset = Omit<TravelImportAssetInterface, "batchId" | "filename" | "contentType" | "isScreenshot">;
 
-type RawImportBatch = Omit<TravelImportBatchInterface, "assets" | "clusters" | "counts" | "publishEnabled" | "progressPercent"> & {
+type RawImportBatch = Omit<TravelImportBatchInterface, "assets" | "clusters" | "reviewDrafts" | "counts" | "publishEnabled" | "progressPercent"> & {
   assets?: RawImportAsset[];
   clusters?: Array<Omit<TravelImportClusterInterface, "batchId" | "name" | "category" | "visibility" | "decision" | "radiusMeters">>;
+  reviewDrafts?: TravelImportReviewDraftInterface[];
   counts?: Partial<TravelImportBatchInterface["counts"]>;
   publishEnabled?: boolean;
 };
@@ -151,6 +154,7 @@ function normalizeImportBatch(raw: RawImportBatch): TravelImportBatchInterface {
     sourceLabel: raw.localRelativePath,
     assets,
     clusters,
+    reviewDrafts: raw.reviewDrafts || [],
     counts,
     progress: raw.progress || { current: 0, total: 0 },
     progressPercent: total ? Math.round((raw.progress.current / total) * 100) : 0,
@@ -166,8 +170,8 @@ function normalizeImportSummary(raw: RawImportBatch): TravelImportBatchSummaryIn
 function validationMessage(value: unknown): string {
   if (typeof value === "string") return value;
   if (value && typeof value === "object") {
-    const issue = value as { code?: string; message?: string; assetId?: string; clusterId?: string; missingFields?: string[] };
-    const target = issue.assetId || issue.clusterId;
+    const issue = value as { code?: string; message?: string; assetId?: string; clusterId?: string; reviewId?: string; reviewDraftId?: string; draftId?: string; missingFields?: string[] };
+    const target = issue.assetId || issue.reviewId || issue.reviewDraftId || issue.draftId || issue.clusterId;
     const missing = issue.missingFields?.length ? ` (${issue.missingFields.join(", ")})` : "";
     return `${issue.message || issue.code || "validation-error"}${target ? ` · ${target}` : ""}${missing}`;
   }
@@ -261,7 +265,7 @@ export async function addTravelImportFiles(id: string, files: File[]): Promise<T
 }
 
 export async function processTravelImport(id: string) { await fetchJson(`/imports/${id}/process`, { method: "POST" }, "가져오기 처리를 시작하지 못했습니다."); return getTravelImport(id); }
-export async function patchTravelImportAsset(batchId: string, assetId: string, data: TravelImportAssetPatchInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/${assetId}`, { method: "PATCH", body: JSON.stringify({ role: data.role, exclusionReason: data.exclusionReason, clusterId: data.clusterId, review: data.review }) }, "사진 설정을 저장하지 못했습니다.")); }
+export async function patchTravelImportAsset(batchId: string, assetId: string, data: TravelImportAssetPatchInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/${assetId}`, { method: "PATCH", body: JSON.stringify({ role: data.role, exclusionReason: data.exclusionReason, clusterId: data.clusterId }) }, "사진 설정을 저장하지 못했습니다.")); }
 export async function patchTravelImportCluster(batchId: string, clusterId: string, data: TravelImportClusterPatchInterface) {
   const body = { name: data.name, address: data.address, category: data.category, visibility: data.visibility, existingPlaceId: data.existingPlaceId, description: data.description, publishAction: data.publishAction || data.decision, latitude: data.latitude, longitude: data.longitude, representativeAssetId: data.representativeAssetId, mapLink: data.mapLink };
   return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/${clusterId}`, { method: "PATCH", body: JSON.stringify(body) }, "장소 후보를 저장하지 못했습니다."));
@@ -271,11 +275,43 @@ export async function splitTravelImportCluster(batchId: string, clusterId: strin
 export async function assignTravelImportAssets(batchId: string, clusterId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/${clusterId}/assets/assign`, { method: "POST", body: JSON.stringify({ assetIds }) }, "사진을 장소 초안에 배정하지 못했습니다.")); }
 export async function unassignTravelImportAssets(batchId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/unassign`, { method: "POST", body: JSON.stringify({ assetIds }) }, "사진 배정을 취소하지 못했습니다.")); }
 export async function createTravelImportCluster(batchId: string, data: TravelImportClusterCreateRequestInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters`, { method: "POST", body: JSON.stringify(data) }, "새 장소 초안을 만들지 못했습니다.")); }
+export async function createTravelImportReviewDraft(batchId: string, clusterId: string, data: TravelImportReviewDraftRequestInterface) {
+  return normalizeImportBatch(await fetchJson<RawImportBatch>(
+    `/imports/${batchId}/clusters/${clusterId}/reviews`,
+    { method: "POST", body: JSON.stringify(data) },
+    "후기 초안을 만들지 못했습니다.",
+  ));
+}
+export async function updateTravelImportReviewDraft(batchId: string, reviewId: string, data: TravelImportReviewDraftRequestInterface) {
+  return normalizeImportBatch(await fetchJson<RawImportBatch>(
+    `/imports/${batchId}/reviews/${reviewId}`,
+    { method: "PATCH", body: JSON.stringify(data) },
+    "후기 초안을 저장하지 못했습니다.",
+  ));
+}
+export async function deleteTravelImportReviewDraft(batchId: string, reviewId: string) {
+  return normalizeImportBatch(await fetchJson<RawImportBatch>(
+    `/imports/${batchId}/reviews/${reviewId}`,
+    { method: "DELETE" },
+    "후기 초안을 삭제하지 못했습니다.",
+  ));
+}
 export async function validateTravelImport(id: string): Promise<TravelImportValidationInterface> {
   const result = await fetchJson<{ valid: boolean; errors: unknown[]; warnings?: unknown[] }>(`/imports/${id}/validate`, { method: "POST" }, "가져오기 내용을 검증하지 못했습니다.");
   const warnings = result.warnings || [];
-  const incomplete = warnings.filter((item) => item && typeof item === "object" && (item as { code?: string }).code === "incomplete-review");
-  return { valid: result.valid, errors: result.errors.map(validationMessage), warnings: warnings.map(validationMessage), incompleteReviewAssetIds: incomplete.map((item) => String((item as { assetId?: string }).assetId || "")).filter(Boolean) };
+  const incomplete = warnings.filter((item) => {
+    if (!item || typeof item !== "object") return false;
+    return ["incomplete-review", "incomplete-review-draft"].includes((item as { code?: string }).code || "");
+  });
+  return {
+    valid: result.valid,
+    errors: result.errors.map(validationMessage),
+    warnings: warnings.map(validationMessage),
+    incompleteReviewDraftIds: incomplete.map((item) => {
+      const issue = item as { reviewId?: string; reviewDraftId?: string; draftId?: string };
+      return String(issue.reviewId || issue.reviewDraftId || issue.draftId || "");
+    }).filter(Boolean),
+  };
 }
 export async function publishTravelImport(id: string) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${id}/publish`, { method: "POST" }, "가져오기 내용을 게시하지 못했습니다.")); }
 export async function getTravelImportManifest(id: string): Promise<TravelImportManifestInterface> { return fetchJson<TravelImportManifestInterface>(`/imports/${id}/manifest`, undefined, "manifest를 만들지 못했습니다."); }

@@ -4,16 +4,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, ChevronLeft, ChevronRight, ImageOff, Images, MessageSquareText, Star, Unlink, X } from "lucide-react";
 import { getTravelImportAssetPreviewUrl, getTravelImportAssetThumbnailUrl } from "@/lib/api";
-import type { TravelImportAssetInterface, TravelImportAssetPatchInterface, TravelImportAssetRole, TravelImportExclusionReason, TravelImportValidationInterface } from "@/lib/types";
+import type { TravelImportAssetInterface, TravelImportAssetRole, TravelImportExclusionReason, TravelImportReviewDraftInterface, TravelImportReviewDraftRequestInterface, TravelImportValidationInterface } from "@/lib/types";
 
 interface ImportContactSheetProps {
   batchId: string;
   assets: TravelImportAssetInterface[];
+  reviewDrafts: TravelImportReviewDraftInterface[];
+  editingReviewDraft?: TravelImportReviewDraftInterface | null;
+  isCreatingReviewDraft: boolean;
   selectedIds: string[];
   onSelectionChange: (ids: string[]) => void;
   onAssignRole: (role: TravelImportAssetRole, exclusionReason?: TravelImportExclusionReason) => void;
   onUnassign: () => void;
-  onPatchAsset: (assetId: string, patch: TravelImportAssetPatchInterface) => Promise<void>;
+  onSaveReviewDraft: (data: TravelImportReviewDraftRequestInterface) => Promise<void>;
+  onCancelReviewDraft: () => void;
   scopeClusterId?: string | null;
   scopeClusterName?: string | null;
   onClearClusterScope: () => void;
@@ -34,7 +38,7 @@ const filters: Array<{ value: AssetFilter; label: string }> = [
 const roleLabel: Record<TravelImportAssetRole, string> = { cover: "대표", gallery: "갤러리", review: "후기", excluded: "제외" };
 const PAGE_SIZE = 48;
 
-export function ImportContactSheet({ batchId, assets, selectedIds, onSelectionChange, onAssignRole, onUnassign, onPatchAsset, scopeClusterId, scopeClusterName, onClearClusterScope, onViewModeChange, busy, validation }: ImportContactSheetProps) {
+export function ImportContactSheet({ batchId, assets, reviewDrafts, editingReviewDraft, isCreatingReviewDraft, selectedIds, onSelectionChange, onAssignRole, onUnassign, onSaveReviewDraft, onCancelReviewDraft, scopeClusterId, scopeClusterName, onClearClusterScope, onViewModeChange, busy, validation }: ImportContactSheetProps) {
   const [filter, setFilter] = useState<AssetFilter>("all");
   const [focusedId, setFocusedId] = useState<string | null>(selectedIds[selectedIds.length - 1] || null);
   const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
@@ -42,7 +46,7 @@ export function ImportContactSheet({ batchId, assets, selectedIds, onSelectionCh
   const gridRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const tileRefs = useRef<Record<string, HTMLDivElement | null>>({});
-  const focused = assets.find((asset) => asset.id === focusedId);
+  const reviewAssetIds = useMemo(() => new Set(reviewDrafts.flatMap((draft) => draft.assetIds)), [reviewDrafts]);
   const filtered = useMemo(() => assets.filter((asset) => {
     if (filter === "unassigned") return !asset.clusterId;
     if (scopeClusterId && asset.clusterId !== scopeClusterId) return false;
@@ -181,7 +185,7 @@ export function ImportContactSheet({ batchId, assets, selectedIds, onSelectionCh
                 {asset.thumbnailAvailable ? <img src={thumbnail} alt="" loading="lazy" decoding="async" onError={(event) => { event.currentTarget.style.visibility = "hidden"; }} /> : null}
                 <span className="import-photo-fallback"><ImageOff size={18} /></span>
                 <button type="button" className="import-photo-check" aria-label={selected ? `${asset.filename} 선택 해제` : `${asset.filename} 선택`} onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); setFocusedId(asset.id); gridRef.current?.focus({ preventScroll: true }); toggle(asset.id); }}>{selected ? <Check size={12} /> : null}</button>
-                <span className="import-photo-role">{roleLabel[asset.role]}</span>
+                <span className="import-photo-role">{roleLabel[asset.role]}{asset.role === "review" && reviewAssetIds.has(asset.id) ? <b> V</b> : null}</span>
                 {focusedAsset && <span className="import-photo-focus">FOCUS</span>}
                 <span className="import-photo-name">{asset.filename}</span>
                 {asset.warnings?.length ? <span className="import-photo-warning">!</span> : null}
@@ -191,8 +195,15 @@ export function ImportContactSheet({ batchId, assets, selectedIds, onSelectionCh
           {visibleCount < filtered.length && <div ref={sentinelRef} className="import-photo-sentinel" aria-hidden="true" />}
           {!filtered.length && <div className="import-inline-empty">이 필터에 해당하는 사진이 없습니다.</div>}
         </div>
-        {focused?.role === "review" && (
-          <ReviewDraftEditor key={focused.id} asset={focused} onSave={(patch) => onPatchAsset(focused.id, patch)} busy={busy} />
+        {(isCreatingReviewDraft || editingReviewDraft) && (
+          <ReviewDraftEditor
+            key={editingReviewDraft?.id || "new-review"}
+            draft={editingReviewDraft || null}
+            selectedAssets={assets.filter((asset) => selectedIds.includes(asset.id))}
+            onSave={onSaveReviewDraft}
+            onCancel={onCancelReviewDraft}
+            busy={busy}
+          />
         )}
       </div>
       {previewAsset && (
@@ -253,21 +264,70 @@ function PhotoPreviewDialog({ asset, checked, onClose, onToggle, onNavigate, has
   );
 }
 
-function ReviewDraftEditor({ asset, onSave, busy }: { asset: TravelImportAssetInterface; onSave: (patch: TravelImportAssetPatchInterface) => Promise<void>; busy: boolean }) {
-  const [rating, setRating] = useState(asset.review?.rating?.toString() || "");
-  const [headline, setHeadline] = useState(asset.review?.headline || "");
-  const [body, setBody] = useState(asset.review?.body || "");
-  const [visitedAt, setVisitedAt] = useState((asset.review?.visitedAt || asset.capturedAt || "").slice(0, 16));
+function dateTimeLocalValue(value?: string | null) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value.slice(0, 16);
+  const offset = date.getTimezoneOffset() * 60_000;
+  return new Date(date.getTime() - offset).toISOString().slice(0, 16);
+}
+
+function oldestCapturedAt(assets: TravelImportAssetInterface[]) {
+  const oldest = assets
+    .map((asset) => asset.capturedAt)
+    .filter((value): value is string => Boolean(value))
+    .map((value) => new Date(value))
+    .filter((value) => !Number.isNaN(value.getTime()))
+    .sort((left, right) => left.getTime() - right.getTime())[0];
+  return oldest ? dateTimeLocalValue(oldest.toISOString()) : "";
+}
+
+function ReviewDraftEditor({ draft, selectedAssets, onSave, onCancel, busy }: { draft: TravelImportReviewDraftInterface | null; selectedAssets: TravelImportAssetInterface[]; onSave: (data: TravelImportReviewDraftRequestInterface) => Promise<void>; onCancel: () => void; busy: boolean }) {
+  const initialCapturedAt = oldestCapturedAt(selectedAssets);
+  const [rating, setRating] = useState<number | null>(draft?.rating || null);
+  const [headline, setHeadline] = useState(draft?.headline || "");
+  const [body, setBody] = useState(draft?.body || "");
+  const [visitedAt, setVisitedAt] = useState(initialCapturedAt || dateTimeLocalValue(draft?.visitedAt));
+  const previousCapturedAt = useRef(initialCapturedAt);
+  const selectedCapturedAt = oldestCapturedAt(selectedAssets);
   const incomplete = !rating || !body.trim();
+
+  useEffect(() => {
+    if (previousCapturedAt.current === selectedCapturedAt) return;
+    previousCapturedAt.current = selectedCapturedAt;
+    if (selectedCapturedAt) {
+      // The API repeats this calculation authoritatively; keep the draft preview in sync immediately.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setVisitedAt(selectedCapturedAt);
+    }
+  }, [selectedCapturedAt]);
+
+  const save = () => {
+    const parsedVisitedAt = visitedAt ? new Date(visitedAt) : null;
+    void onSave({
+      rating,
+      headline: headline.trim() || null,
+      body: body.trim() || null,
+      visitedAt: parsedVisitedAt && !Number.isNaN(parsedVisitedAt.getTime()) ? parsedVisitedAt.toISOString() : null,
+      assetIds: selectedAssets.map((asset) => asset.id),
+    });
+  };
+
   return (
     <aside className="import-review-editor">
-      <div><span className="import-eyebrow">Optional draft</span><h3>후기 초안</h3></div>
+      <div><span className="import-eyebrow">{draft ? "Edit review" : "New review"}</span><h3>{draft ? "후기 초안 수정" : "후기 초안 추가"}</h3></div>
       {incomplete && <p className="import-warning-box">저장은 가능하지만 평점 또는 본문이 없으면 검증 경고가 표시됩니다.</p>}
+      <div className="import-review-rating" role="group" aria-label="평점">
+        {[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} className={rating && value <= rating ? "is-active" : ""} onClick={() => setRating(value)} aria-label={`${value}점`} aria-pressed={rating === value}><Star size={16} fill={rating && value <= rating ? "currentColor" : "none"} /></button>)}
+      </div>
       <label>방문일<input type="datetime-local" value={visitedAt} onChange={(event) => setVisitedAt(event.target.value)} /></label>
-      <label>평점<select value={rating} onChange={(event) => setRating(event.target.value)}><option value="">미정</option>{[5, 4, 3, 2, 1].map((value) => <option key={value} value={value}>{value}점</option>)}</select></label>
       <label>한줄평<input value={headline} onChange={(event) => setHeadline(event.target.value)} placeholder="선택 사항" /></label>
-      <label>후기<textarea rows={4} value={body} onChange={(event) => setBody(event.target.value)} placeholder="선택 사항" /></label>
-      <button type="button" className="import-secondary-button" disabled={busy} onClick={() => void onSave({ review: { rating: rating ? Number(rating) : null, headline: headline || null, body: body || null, visitedAt: visitedAt || null } })}>초안 저장</button>
+      <label>본문<textarea rows={5} value={body} onChange={(event) => setBody(event.target.value)} placeholder="선택 사항" /></label>
+      <p className="import-review-photo-count">선택 사진 <strong>{selectedAssets.length}</strong>장</p>
+      <div className="import-review-editor-actions">
+        <button type="button" className="import-secondary-button" disabled={busy} onClick={onCancel}>취소</button>
+        <button type="button" className="import-primary-button" disabled={busy} onClick={save}>저장</button>
+      </div>
     </aside>
   );
 }

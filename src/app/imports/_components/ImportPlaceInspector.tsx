@@ -1,17 +1,22 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ExternalLink, LocateFixed, MapPin, Save, Search } from "lucide-react";
+import { ExternalLink, LocateFixed, MapPin, Pencil, Plus, Save, Search, Trash2 } from "lucide-react";
 import { getTravelImportAssetThumbnailUrl } from "@/lib/api";
-import type { TravelImportAssetInterface, TravelImportClusterInterface, TravelImportClusterPatchInterface, TravelMapLinkResolutionInterface, TravelPlaceInterface } from "@/lib/types";
+import type { TravelImportAssetInterface, TravelImportClusterInterface, TravelImportClusterPatchInterface, TravelImportReviewDraftInterface, TravelMapLinkResolutionInterface, TravelPlaceInterface } from "@/lib/types";
 
 interface ImportPlaceInspectorProps {
   cluster: TravelImportClusterInterface | null;
   assets: TravelImportAssetInterface[];
+  reviewDrafts: TravelImportReviewDraftInterface[];
   places: TravelPlaceInterface[];
   busy: boolean;
+  editingReviewId?: string | null;
   onSave: (patch: TravelImportClusterPatchInterface) => Promise<void>;
   onEnrich: (url: string) => Promise<TravelMapLinkResolutionInterface>;
+  onAddReview: () => void;
+  onEditReview: (draft: TravelImportReviewDraftInterface) => void;
+  onDeleteReview: (draft: TravelImportReviewDraftInterface) => void;
 }
 
 const categories = ["food", "coffee", "bar", "culture", "nature", "shopping", "stay", "other"] as const;
@@ -21,7 +26,24 @@ export function ImportPlaceInspector(props: ImportPlaceInspectorProps) {
   return <SelectedPlaceInspector key={props.cluster.id} {...props} cluster={props.cluster} />;
 }
 
-function SelectedPlaceInspector({ cluster, assets, places, busy, onSave, onEnrich }: Omit<ImportPlaceInspectorProps, "cluster"> & { cluster: TravelImportClusterInterface }) {
+function reviewSummary(draft: TravelImportReviewDraftInterface) {
+  return draft.headline?.trim() || draft.body?.trim() || "내용 없는 후기 초안";
+}
+
+function reviewDate(value?: string | null) {
+  if (!value) return "방문일 미정";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat("ko-KR", { year: "numeric", month: "2-digit", day: "2-digit" }).format(date);
+}
+
+function readableWarning(warning: string, assets: TravelImportAssetInterface[], reviews: TravelImportReviewDraftInterface[]) {
+  let readable = warning;
+  for (const asset of assets) readable = readable.split(asset.id).join(asset.filename);
+  for (const review of reviews) readable = readable.split(review.id).join(reviewSummary(review));
+  return readable;
+}
+
+function SelectedPlaceInspector({ cluster, assets, reviewDrafts, places, busy, editingReviewId, onSave, onEnrich, onAddReview, onEditReview, onDeleteReview }: Omit<ImportPlaceInspectorProps, "cluster"> & { cluster: TravelImportClusterInterface }) {
   const [draft, setDraft] = useState<TravelImportClusterPatchInterface>({
     name: cluster.name || "", address: cluster.address || "", category: cluster.category, visibility: cluster.visibility,
     description: cluster.draft.description || "",
@@ -32,6 +54,7 @@ function SelectedPlaceInspector({ cluster, assets, places, busy, onSave, onEnric
   const [enrichError, setEnrichError] = useState("");
   const [enriching, setEnriching] = useState(false);
   const clusterAssets = assets.filter((asset) => cluster.assetIds.includes(asset.id));
+  const clusterReviewDrafts = reviewDrafts.filter((review) => review.clusterId === cluster.id);
   const placeMatches = useMemo(() => {
     const query = placeQuery.trim().toLocaleLowerCase();
     if (!query) return places.slice(0, 8);
@@ -102,7 +125,30 @@ function SelectedPlaceInspector({ cluster, assets, places, busy, onSave, onEnric
           )}
         </section>
 
-        {(cluster.warnings?.length || 0) > 0 && <div className="import-warning-box">{cluster.warnings?.map((warning) => <p key={warning}>{warning}</p>)}</div>}
+        <section className="import-inspector-section import-review-drafts">
+          <div className="import-review-drafts-heading">
+            <div className="import-section-title">후기 초안 <span>{clusterReviewDrafts.length}</span></div>
+            <button type="button" onClick={onAddReview} disabled={busy}><Plus size={13} /> 추가</button>
+          </div>
+          <div className="import-review-draft-list">
+            {clusterReviewDrafts.map((review) => (
+              <article key={review.id} className={editingReviewId === review.id ? "is-editing" : ""}>
+                <div className="import-review-draft-summary">
+                  <span className="import-review-draft-rating">{review.rating ? `${"★".repeat(review.rating)}${"☆".repeat(5 - review.rating)}` : "평점 미정"}</span>
+                  <strong title={reviewSummary(review)}>{reviewSummary(review)}</strong>
+                  <small>{reviewDate(review.visitedAt)} · 사진 {review.assetIds.length}장</small>
+                </div>
+                <div className="import-review-draft-actions">
+                  <button type="button" onClick={() => onEditReview(review)} disabled={busy} aria-label={`${reviewSummary(review)} 수정`}><Pencil size={12} /></button>
+                  <button type="button" onClick={() => onDeleteReview(review)} disabled={busy} aria-label={`${reviewSummary(review)} 삭제`}><Trash2 size={12} /></button>
+                </div>
+              </article>
+            ))}
+            {!clusterReviewDrafts.length && <p className="import-review-draft-empty">이 장소에 저장된 후기 초안이 없습니다.</p>}
+          </div>
+        </section>
+
+        {(cluster.warnings?.length || 0) > 0 && <div className="import-warning-box">{cluster.warnings?.map((warning) => <p key={warning}>{readableWarning(warning, assets, reviewDrafts)}</p>)}</div>}
       </div>
       <button type="button" className="import-inspector-save" onClick={() => void onSave(draft)} disabled={busy}><Save size={15} /> 장소 초안 저장</button>
     </aside>

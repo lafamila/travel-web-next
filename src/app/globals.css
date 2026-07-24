@@ -188,6 +188,7 @@ textarea { resize: none; }
 .import-photo-check { position: absolute; z-index: 5; top: 4px; left: 4px; display: grid; width: 18px; height: 18px; place-items: center; border: 1px solid rgba(255,255,255,.55); border-radius: 3px; background: rgba(3,9,16,.78); padding: 0; color: inherit; cursor: pointer; }
 .import-photo-tile.is-selected .import-photo-check { border-color: #67e8f9; background: #4fd1c5; color: #07131b; }
 .import-photo-role { position: absolute; z-index: 4; top: 4px; right: 4px; border-radius: 3px; background: rgba(3,9,16,.75); padding: 2px 4px; color: #b9c7d3; font-size: 7px; pointer-events: none; }
+.import-photo-role b { color: #6ee7b7; font-weight: 900; }
 .import-photo-focus { position: absolute; z-index: 4; top: 26px; left: 4px; border: 1px solid rgba(251,191,36,.75); border-radius: 3px; background: rgba(28,19,4,.86); padding: 2px 4px; color: #fde68a; font-size: 7px; font-weight: 800; pointer-events: none; }
 .role-cover .import-photo-role { color: #fde68a; }.role-review .import-photo-role { color: #a5f3fc; }.role-excluded .import-photo-role { color: #fda4af; }
 .import-photo-name { position: absolute; z-index: 4; right: 4px; bottom: 4px; left: 4px; overflow: hidden; color: #d8e2eb; font-size: 7px; text-align: left; text-overflow: ellipsis; white-space: nowrap; pointer-events: none; }
@@ -213,7 +214,12 @@ textarea { resize: none; }
 .import-review-editor label + label { margin-top: 7px; }
 .import-review-editor input:focus, .import-review-editor textarea:focus, .import-review-editor select:focus,
 .import-inspector input:focus, .import-inspector textarea:focus, .import-inspector select:focus, .import-source-local input:focus { border-color: #3f7f87; }
-.import-review-editor .import-secondary-button { width: 100%; margin-top: 8px; }
+.import-review-rating { display: flex; margin: 0 0 9px; gap: 2px; }
+.import-review-rating button { display: grid; width: 27px; height: 27px; place-items: center; border: 1px solid #26394c; border-radius: 4px; background: #07111d; padding: 0; color: #42576a; }
+.import-review-rating button:hover, .import-review-rating button.is-active { border-color: #81652c; color: #fbbf24; }
+.import-review-photo-count { margin: 9px 0 0; color: #6f8497; font-size: 9px; }.import-review-photo-count strong { color: #a5f3fc; }
+.import-review-editor-actions { display: grid; margin-top: 9px; grid-template-columns: 1fr 1fr; gap: 5px; }
+.import-review-editor-actions button { width: 100%; min-height: 31px; padding: 0 8px; font-size: 10px; }
 .import-warning-box { border: 1px solid rgba(245,158,11,.2); border-radius: 5px; background: rgba(245,158,11,.07); padding: 7px; color: #d7ad62; font-size: 9px; line-height: 1.5; }
 .import-warning-box p { margin: 0; }
 .import-assignment-section { padding-bottom: 13px; border-bottom: 1px solid #192738; }.import-assignment-section label { display: block; }.import-assignment-section select { width: 100%; margin-top: 5px; border: 1px solid #223449; border-radius: 5px; background: #07111d; padding: 7px 8px; color: #dce6ef; font-size: 10px; }.import-assignment-submit { width: 100%; margin-top: 7px; }
@@ -226,6 +232,7 @@ textarea { resize: none; }
 .import-form-grid .span-2 { grid-column: span 2; }
 .import-inspector-section { margin-top: 13px; border-top: 1px solid #192738; padding-top: 11px; }
 .import-section-title { display: flex; align-items: center; gap: 6px; margin-bottom: 7px; color: #9cafc0; font-size: 10px; font-weight: 700; }
+.import-section-title span { color: #536a7e; font-size: 8px; font-weight: 600; }
 .import-inline-input { display: flex; gap: 4px; }
 .import-inline-input input { margin: 0; }
 .import-inline-input button { flex: none; border: 1px solid #315064; border-radius: 5px; background: #102231; padding: 0 9px; color: #9de8e0; font-size: 9px; }
@@ -249,6 +256,21 @@ textarea { resize: none; }
 .import-place-results button { display: block; width: 100%; border: 1px solid transparent; border-radius: 4px; background: transparent; padding: 6px 7px; color: #879bad; text-align: left; }
 .import-place-results button:hover, .import-place-results button.is-selected { border-color: #254153; background: #0d1c29; }
 .import-place-results strong, .import-place-results span { display: block; overflow: hidden; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }.import-place-results span { margin-top: 2px; color: #52687b; font-size: 8px; }
+.import-review-drafts-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.import-review-drafts-heading .import-section-title { margin: 0; }
+.import-review-drafts-heading > button { display: inline-flex; height: 25px; align-items: center; gap: 4px; border: 1px solid #2b4558; border-radius: 4px; background: #0d1d2a; padding: 0 7px; color: #94ddd6; font-size: 9px; }
+.import-review-drafts-heading > button:disabled, .import-review-draft-actions button:disabled { opacity: .4; }
+.import-review-draft-list { display: grid; margin-top: 7px; gap: 5px; }
+.import-review-draft-list article { display: grid; min-width: 0; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 5px; border: 1px solid #1e3042; border-radius: 5px; background: #08131f; padding: 7px; }
+.import-review-draft-list article.is-editing { border-color: #3d7778; background: #0d2028; box-shadow: inset 2px 0 #4fd1c5; }
+.import-review-draft-summary { min-width: 0; }.import-review-draft-summary > * { display: block; }
+.import-review-draft-rating { color: #d3a94f; font-size: 8px; letter-spacing: .04em; }
+.import-review-draft-summary strong { overflow: hidden; margin-top: 3px; color: #c4d1dc; font-size: 9px; text-overflow: ellipsis; white-space: nowrap; }
+.import-review-draft-summary small { margin-top: 4px; color: #5c7285; font-size: 8px; }
+.import-review-draft-actions { display: flex; gap: 3px; }
+.import-review-draft-actions button { display: grid; width: 24px; height: 24px; place-items: center; border: 1px solid #253a4d; border-radius: 4px; background: #0d1b28; padding: 0; color: #7790a4; }
+.import-review-draft-actions button:hover { border-color: #426078; color: #dbe7ef; }.import-review-draft-actions button:last-child:hover { border-color: #784250; color: #fda4af; }
+.import-review-draft-empty { margin: 5px 0 0; border: 1px dashed #213448; border-radius: 5px; padding: 10px; color: #526a7e; font-size: 9px; text-align: center; }
 .import-inspector-save { display: flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-top: 1px solid #1b2b3c; background: #0f202d; color: #a9e9e2; font-size: 10px; }
 .import-inspector-save:hover { background: #14303a; }.import-inspector-save:disabled { opacity: .4; }
 .import-panel-empty { place-items: center; align-content: center; gap: 9px; padding: 30px; color: #486074; text-align: center; }
