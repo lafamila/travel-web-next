@@ -3,11 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Archive, CheckCircle2, ChevronLeft, CircleAlert, Download, FileJson, FolderOpen, LoaderCircle, Merge, Play, Plus, RefreshCw, Save, Scissors, Trash2, Upload, X } from "lucide-react";
 import {
-  addTravelImportFiles, createTravelImport, deleteTravelImport, getTravelImport, getTravelImportManifest,
+  ApiError, addTravelImportFiles, createTravelImport, deleteTravelImport, getTravelImport, getTravelImportManifest,
   assignTravelImportAssets, createTravelImportCluster, createTravelImportReassignmentCluster, createTravelImportReviewDraft, deleteTravelImportReviewDraft, getTravelImports, getTravelPlaces, mergeTravelImportClusters, patchTravelImportAsset, patchTravelImportCluster,
   processTravelImport, publishTravelImport, resolveTravelMapLink, splitTravelImportCluster, validateTravelImport,
   updateTravelImportReviewDraft,
 } from "@/lib/api";
+import {
+  findMatchingTravelImportUpload, loadTravelImportUploadRecords, mergeTravelImportUploadFiles,
+  prepareTravelImportFiles, removeTravelImportUploadRecord, saveTravelImportUploadRecord,
+  type PreparedTravelImportFile, type TravelImportUploadBatchRecord,
+} from "@/lib/import-upload";
 import type {
   TravelImportAssetPatchInterface, TravelImportAssetRole, TravelImportBatchInterface, TravelImportBatchSummaryInterface,
   TravelImportClusterCreateRequestInterface, TravelImportClusterPatchInterface, TravelImportExclusionReason, TravelImportManifestInterface, TravelImportValidationInterface,
@@ -48,6 +53,7 @@ function humanizeValidationMessage(message: string, batch: TravelImportBatchInte
 
 export function ImportWorkspace() {
   const { user } = useAuth();
+  const uploadStorageScope = user?.accountId || user?.id || "unknown";
   const [summaries, setSummaries] = useState<TravelImportBatchSummaryInterface[]>([]);
   const [batch, setBatch] = useState<TravelImportBatchInterface | null>(null);
   const [selectedBatchId, setSelectedBatchId] = useState<string | null>(null);
@@ -384,6 +390,7 @@ export function ImportWorkspace() {
     if (!batch || !window.confirm("이 가져오기 배치를 삭제할까요? 게시된 장소는 삭제되지 않습니다.")) return;
     void run("delete", async () => {
       await deleteTravelImport(batch.id);
+      removeTravelImportUploadRecord(uploadStorageScope, batch.id);
       selectionRef.current = null;
       setSelectedClusterIds([]);
       setSelectedAssetIds([]);
@@ -432,7 +439,7 @@ export function ImportWorkspace() {
       )}
 
       {batch && <ActionBar batch={batch} busy={busy} reviewWarningCount={localReviewWarnings.length} onSave={saveDraft} onValidate={validate} onProcess={process} onPublish={publish} onManifest={openManifest} onDelete={removeBatch} />}
-      {sourceOpen && <SourceDialog onClose={() => setSourceOpen(false)} onCreated={async (created) => { setSourceOpen(false); setAssetViewMode("all"); await loadAll(); await loadBatch(created.id); }} />}
+      {sourceOpen && <SourceDialog storageScope={uploadStorageScope} onClose={() => setSourceOpen(false)} onCreated={async (created) => { setSourceOpen(false); setAssetViewMode("all"); await loadAll(); await loadBatch(created.id); }} />}
       {manifest && <ManifestDialog value={manifest} onClose={() => setManifest(null)} />}
     </main>
   );
@@ -445,30 +452,346 @@ function BatchListItem({ batch, active, onClick }: { batch: TravelImportBatchSum
   return <button type="button" className={`import-batch-item${active ? " is-active" : ""}`} onClick={onClick}><div><strong>{dateTitle(batch.oldestCapturedAt)} 사진 여행</strong><span className={`import-status status-${batch.status}`}>{batch.status}</span></div><p>{processed}/{total} 처리 · {batch.counts?.excluded || 0} 제외</p><div className="import-progress"><i style={{ width: `${progress}%` }} /></div></button>;
 }
 
-function SourceDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (batch: TravelImportBatchInterface) => Promise<void> }) {
+const MAX_FILE_UPLOAD_ATTEMPTS = 3;
+
+function isAbortError(reason: unknown) {
+  return reason instanceof DOMException && reason.name === "AbortError";
+}
+
+function isRetryableUploadError(reason: unknown) {
+  return !(reason instanceof ApiError)
+    || reason.status === 408
+    || reason.status === 425
+    || reason.status === 429
+    || (reason.status === 409 && reason.message.includes("already being uploaded"))
+    || reason.status >= 500;
+}
+
+function waitForUploadRetry(milliseconds: number, signal: AbortSignal) {
+  return new Promise<void>((resolve, reject) => {
+    if (signal.aborted) {
+      reject(signal.reason || new DOMException("업로드가 중단되었습니다.", "AbortError"));
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      signal.removeEventListener("abort", abort);
+      resolve();
+    }, milliseconds);
+    const abort = () => {
+      window.clearTimeout(timer);
+      reject(signal.reason || new DOMException("업로드가 중단되었습니다.", "AbortError"));
+    };
+    signal.addEventListener("abort", abort, { once: true });
+  });
+}
+
+async function uploadTravelImportFileWithRetry(
+  batchId: string,
+  prepared: PreparedTravelImportFile,
+  signal: AbortSignal,
+  onAttempt: (attempt: number) => void,
+) {
+  for (let attempt = 1; attempt <= MAX_FILE_UPLOAD_ATTEMPTS; attempt += 1) {
+    onAttempt(attempt);
+    try {
+      await addTravelImportFiles(
+        batchId,
+        [prepared.file],
+        [prepared.metadata.clientFileId],
+        signal,
+      );
+      return;
+    } catch (reason) {
+      if (signal.aborted || isAbortError(reason)) throw reason;
+      if (attempt === MAX_FILE_UPLOAD_ATTEMPTS || !isRetryableUploadError(reason)) throw reason;
+      await waitForUploadRetry(750 * (2 ** (attempt - 1)), signal);
+    }
+  }
+}
+
+function SourceDialog({
+  storageScope,
+  onClose,
+  onCreated,
+}: {
+  storageScope: string;
+  onClose: () => void;
+  onCreated: (batch: TravelImportBatchInterface) => Promise<void>;
+}) {
   const [directory, setDirectory] = useState("");
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState<PreparedTravelImportFile[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [preparing, setPreparing] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const setAcceptedFiles = (next: File[]) => setFiles(next.filter((file) => file.type.startsWith("image/") || file.type.startsWith("video/") || file.type === "application/zip" || file.name.toLowerCase().endsWith(".zip")));
-  const drop = (event: DragEvent<HTMLLabelElement>) => { event.preventDefault(); setDragging(false); setAcceptedFiles(Array.from(event.dataTransfer.files)); };
-  const submit = async () => {
-    setBusy(true); setError("");
-    let created: TravelImportBatchInterface | null = null;
+  const [info, setInfo] = useState("");
+  const [interrupted, setInterrupted] = useState<TravelImportUploadBatchRecord[]>(
+    () => loadTravelImportUploadRecords(storageScope),
+  );
+  const [resumeRecord, setResumeRecord] = useState<TravelImportUploadBatchRecord | null>(null);
+  const [progress, setProgress] = useState({ uploaded: 0, total: 0, currentName: "", attempt: 1 });
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const wakeLockRef = useRef<WakeLockSentinel | null>(null);
+  const uploadActiveRef = useRef(false);
+
+  const releaseWakeLock = useCallback(async () => {
+    const sentinel = wakeLockRef.current;
+    wakeLockRef.current = null;
+    if (sentinel && !sentinel.released) await sentinel.release().catch(() => undefined);
+  }, []);
+
+  const acquireWakeLock = useCallback(async () => {
+    if (!uploadActiveRef.current
+      || document.visibilityState !== "visible"
+      || !("wakeLock" in navigator)
+      || (wakeLockRef.current && !wakeLockRef.current.released)) return;
     try {
-      const name = isDevelopment ? directory.trim().split("/").filter(Boolean).at(-1) || "Local photo import" : `Photo import ${new Date().toISOString().slice(0, 10)}`;
-      created = await createTravelImport(isDevelopment ? { name, sourceType: "local", localRelativePath: directory.trim() } : { name, sourceType: "upload" });
-      const completed = !isDevelopment && files.length ? await addTravelImportFiles(created.id, files) : created;
-      await onCreated(completed);
+      const sentinel = await navigator.wakeLock.request("screen");
+      if (!uploadActiveRef.current) {
+        await sentinel.release();
+        return;
+      }
+      wakeLockRef.current = sentinel;
+      sentinel.addEventListener("release", () => {
+        if (wakeLockRef.current === sentinel) wakeLockRef.current = null;
+      }, { once: true });
+    } catch {
+      // Wake Lock is an optional browser capability; uploads continue without it.
+    }
+  }, []);
+
+  useEffect(() => {
+    const reacquireWakeLock = () => {
+      if (document.visibilityState === "visible" && uploadActiveRef.current) void acquireWakeLock();
+    };
+    document.addEventListener("visibilitychange", reacquireWakeLock);
+    return () => {
+      document.removeEventListener("visibilitychange", reacquireWakeLock);
+      abortControllerRef.current?.abort();
+      uploadActiveRef.current = false;
+      void releaseWakeLock();
+    };
+  }, [acquireWakeLock, releaseWakeLock]);
+
+  const persistRecord = (record: TravelImportUploadBatchRecord) => {
+    saveTravelImportUploadRecord(storageScope, record);
+    setResumeRecord(record);
+    setInterrupted(loadTravelImportUploadRecords(storageScope));
+  };
+
+  const setAcceptedFiles = async (next: File[]) => {
+    setPreparing(true);
+    setError("");
+    try {
+      const prepared = await prepareTravelImportFiles(next);
+      const records = loadTravelImportUploadRecords(storageScope);
+      const matching = findMatchingTravelImportUpload(records, prepared);
+      setFiles(prepared);
+      setInterrupted(records);
+      setResumeRecord(matching);
+      setInfo(matching
+        ? `기존 배치 ${matching.batchId.slice(0, 8)}에서 이어서 업로드합니다.`
+        : "");
+      setProgress({
+        uploaded: matching?.files.filter((file) => file.status === "uploaded").length || 0,
+        total: matching?.files.length || prepared.length,
+        currentName: "",
+        attempt: 1,
+      });
     } catch (reason) {
-      if (created && !isDevelopment) await deleteTravelImport(created.id).catch(() => undefined);
-      setError(reason instanceof Error ? reason.message : "배치를 만들지 못했습니다.");
+      setFiles([]);
+      setError(reason instanceof Error ? reason.message : "파일을 확인하지 못했습니다.");
+    } finally {
+      setPreparing(false);
+    }
+  };
+
+  const drop = (event: DragEvent<HTMLLabelElement>) => { event.preventDefault(); setDragging(false); void setAcceptedFiles(Array.from(event.dataTransfer.files)); };
+
+  const close = () => {
+    abortControllerRef.current?.abort();
+    uploadActiveRef.current = false;
+    void releaseWakeLock();
+    onClose();
+  };
+
+  const submit = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setInfo("");
+
+    if (isDevelopment) {
+      try {
+        const name = directory.trim().split("/").filter(Boolean).at(-1) || "Local photo import";
+        await onCreated(await createTravelImport({ name, sourceType: "local", localRelativePath: directory.trim() }));
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : "배치를 만들지 못했습니다.");
+        setBusy(false);
+      }
+      return;
+    }
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    uploadActiveRef.current = true;
+    await acquireWakeLock();
+
+    let batchAvailable = Boolean(resumeRecord);
+    try {
+      let record = resumeRecord;
+      if (!record) {
+        const created = await createTravelImport({
+          name: `Photo import ${new Date().toISOString().slice(0, 10)}`,
+          sourceType: "upload",
+        });
+        batchAvailable = true;
+        const now = new Date().toISOString();
+        record = {
+          batchId: created.id,
+          createdAt: now,
+          updatedAt: now,
+          files: files.map((prepared) => prepared.metadata),
+        };
+        persistRecord(record);
+      } else {
+        record = mergeTravelImportUploadFiles(record, files);
+        persistRecord(record);
+      }
+
+      for (const prepared of files) {
+        const stored = record.files.find(
+          (file) => file.clientFileId === prepared.metadata.clientFileId,
+        );
+        if (stored?.status === "uploaded") continue;
+
+        record = {
+          ...record,
+          updatedAt: new Date().toISOString(),
+          files: record.files.map((file) => file.clientFileId === prepared.metadata.clientFileId
+            ? { ...file, status: "pending", error: undefined }
+            : file),
+        };
+        persistRecord(record);
+
+        const uploadedBeforeCurrent = record.files.filter(
+          (file) => file.status === "uploaded",
+        ).length;
+        const totalFiles = record.files.length;
+        try {
+          await uploadTravelImportFileWithRetry(
+            record.batchId,
+            prepared,
+            controller.signal,
+            (attempt) => setProgress({
+              uploaded: uploadedBeforeCurrent,
+              total: totalFiles,
+              currentName: prepared.file.name,
+              attempt,
+            }),
+          );
+        } catch (reason) {
+          const aborted = controller.signal.aborted || isAbortError(reason);
+          const message = reason instanceof Error ? reason.message : "파일 업로드에 실패했습니다.";
+          record = {
+            ...record,
+            updatedAt: new Date().toISOString(),
+            files: record.files.map((file) => file.clientFileId === prepared.metadata.clientFileId
+              ? { ...file, status: aborted ? "pending" : "failed", error: aborted ? undefined : message }
+              : file),
+          };
+          persistRecord(record);
+          throw reason;
+        }
+
+        record = {
+          ...record,
+          updatedAt: new Date().toISOString(),
+          files: record.files.map((file) => file.clientFileId === prepared.metadata.clientFileId
+            ? { ...file, status: "uploaded", error: undefined }
+            : file),
+        };
+        persistRecord(record);
+        setProgress({
+          uploaded: record.files.filter((file) => file.status === "uploaded").length,
+          total: record.files.length,
+          currentName: "",
+          attempt: 1,
+        });
+      }
+
+      const remaining = record.files.filter((file) => file.status !== "uploaded");
+      if (remaining.length) {
+        setInfo(`${record.files.length - remaining.length}/${record.files.length}개 완료. 남은 파일을 다시 선택하면 같은 배치에서 이어집니다.`);
+      } else {
+        const completed = await getTravelImport(record.batchId);
+        await onCreated(completed);
+        removeTravelImportUploadRecord(storageScope, record.batchId);
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted && !isAbortError(reason)) {
+        const message = reason instanceof Error ? reason.message : "파일 업로드에 실패했습니다.";
+        setError(batchAvailable
+          ? `${message} 배치는 유지되었습니다. 이 창에서 다시 시도할 수 있습니다.`
+          : message);
+      }
+    } finally {
+      abortControllerRef.current = null;
+      uploadActiveRef.current = false;
+      await releaseWakeLock();
       setBusy(false);
     }
   };
-  return <div className="import-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose(); }}><section className="import-dialog" role="dialog" aria-modal="true" aria-labelledby="source-title"><div className="import-dialog-heading"><div><span className="import-eyebrow">New source</span><h2 id="source-title">새 사진 배치</h2></div><button type="button" className="import-icon-button" onClick={onClose} aria-label="새 배치 창 닫기"><X size={16} /></button></div>{isDevelopment ? <div className="import-source-local"><FolderOpen size={30} /><p>브라우저 업로드 없이 서버의 allowlist root 아래 디렉터리를 읽습니다.</p><label>allowlist root 아래 상대 경로<input value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder="2026-seoul" autoFocus /></label><small>허용 범위 밖 경로와 절대 경로는 서버에서 거부됩니다.</small></div> : <label className={`import-drop-zone${dragging ? " is-dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop}><Upload size={28} /><strong>파일 또는 ZIP 놓기</strong><span>사진·영상 다중 선택 지원</span><input ref={inputRef} type="file" multiple accept="image/*,video/*,.zip,application/zip" onChange={(event) => setAcceptedFiles(Array.from(event.target.files || []))} hidden />{files.length > 0 && <p>{files.length}개 파일 · {(files.reduce((sum, file) => sum + file.size, 0) / 1024 / 1024).toFixed(1)} MB</p>}</label>}{error && <p className="import-error-text">{error}</p>}<div className="import-dialog-actions"><button type="button" className="import-secondary-button" onClick={onClose}>취소</button><button type="button" className="import-primary-button" onClick={() => void submit()} disabled={busy || (isDevelopment ? !directory.trim() : !files.length)}>{busy ? <LoaderCircle size={15} className="animate-spin" /> : <Plus size={15} />} 배치 만들기</button></div></section></div>;
+
+  const uploadedCount = resumeRecord?.files.filter((file) => file.status === "uploaded").length || progress.uploaded;
+  const totalCount = resumeRecord?.files.length || progress.total;
+  const progressPercent = totalCount ? Math.round(uploadedCount / totalCount * 100) : 0;
+
+  return (
+    <div className="import-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
+      <section className="import-dialog" role="dialog" aria-modal="true" aria-labelledby="source-title">
+        <div className="import-dialog-heading">
+          <div><span className="import-eyebrow">New source</span><h2 id="source-title">새 사진 배치</h2></div>
+          <button type="button" className="import-icon-button" onClick={close} aria-label="새 배치 창 닫기"><X size={16} /></button>
+        </div>
+        {isDevelopment ? (
+          <div className="import-source-local">
+            <FolderOpen size={30} />
+            <p>브라우저 업로드 없이 서버의 allowlist root 아래 디렉터리를 읽습니다.</p>
+            <label>allowlist root 아래 상대 경로<input value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder="2026-seoul" autoFocus /></label>
+            <small>허용 범위 밖 경로와 절대 경로는 서버에서 거부됩니다.</small>
+          </div>
+        ) : (
+          <>
+            <label className={`import-drop-zone${dragging ? " is-dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={drop}>
+              <Upload size={28} />
+              <strong>파일 또는 ZIP 놓기</strong>
+              <span>사진·영상 다중 선택 · 파일별 순차 업로드</span>
+              <input type="file" multiple accept="image/*,video/*,.zip,application/zip" onChange={(event) => void setAcceptedFiles(Array.from(event.target.files || []))} disabled={busy || preparing} hidden />
+              {files.length > 0 && <p>{files.length}개 파일 · {(files.reduce((sum, prepared) => sum + prepared.file.size, 0) / 1024 / 1024).toFixed(1)} MB</p>}
+              {preparing && <p>파일 확인 중...</p>}
+            </label>
+            {interrupted.length > 0 && !resumeRecord && <p className="import-upload-resume-hint">중단된 업로드 {interrupted.length}건이 있습니다. 같은 파일을 다시 선택하면 기존 배치에서 이어집니다.</p>}
+            {resumeRecord && (
+              <div className="import-upload-progress" aria-live="polite">
+                <div><strong>업로드 {uploadedCount}/{totalCount}</strong><span>{busy && progress.currentName ? `${progress.currentName}${progress.attempt > 1 ? ` · 재시도 ${progress.attempt}/${MAX_FILE_UPLOAD_ATTEMPTS}` : ""}` : `배치 ${resumeRecord.batchId.slice(0, 8)}`}</span></div>
+                <div className="import-progress"><i style={{ width: `${progressPercent}%` }} /></div>
+              </div>
+            )}
+          </>
+        )}
+        {info && <p className="import-upload-info">{info}</p>}
+        {error && <p className="import-error-text">{error}</p>}
+        <div className="import-dialog-actions">
+          <button type="button" className="import-secondary-button" onClick={close}>{busy ? "업로드 중단" : "취소"}</button>
+          <button type="button" className="import-primary-button" onClick={() => void submit()} disabled={busy || preparing || (isDevelopment ? !directory.trim() : !files.length)}>
+            {busy ? <LoaderCircle size={15} className="animate-spin" /> : resumeRecord ? <RefreshCw size={15} /> : <Plus size={15} />}
+            {busy ? `업로드 ${progress.uploaded}/${progress.total}` : resumeRecord ? "이어 업로드" : "배치 만들기"}
+          </button>
+        </div>
+      </section>
+    </div>
+  );
 }
 
 function ActionBar({ batch, busy, reviewWarningCount, onSave, onValidate, onProcess, onPublish, onManifest, onDelete }: { batch: TravelImportBatchInterface; busy: string | null; reviewWarningCount: number; onSave: () => void; onValidate: () => void; onProcess: () => void; onPublish: () => void; onManifest: () => void; onDelete: () => void }) {

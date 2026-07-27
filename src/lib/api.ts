@@ -257,11 +257,16 @@ export async function getTravelImport(id: string) {
 }
 export const deleteTravelImport = (id: string) => fetchVoid(`/imports/${id}`, { method: "DELETE" }, "가져오기 배치를 삭제하지 못했습니다.");
 
-export async function addTravelImportFiles(id: string, files: File[]): Promise<TravelImportBatchInterface> {
+export async function addTravelImportFiles(id: string, files: File[], clientFileIds: string[], signal?: AbortSignal): Promise<void> {
+  if (files.length !== clientFileIds.length) throw new Error("파일과 clientFileId 개수가 일치하지 않습니다.");
   const body = new FormData();
   files.forEach((file) => body.append("files", file));
-  await fetchJson<{ batchId: string; files: Array<{ id: string }> }>(`/imports/${id}/files`, { method: "POST", body }, "가져올 파일을 추가하지 못했습니다.");
-  return getTravelImport(id);
+  clientFileIds.forEach((clientFileId) => body.append("clientFileIds", clientFileId));
+  await fetchJson<{ batchId: string; files: Array<{ id: string }> }>(
+    `/imports/${id}/files`,
+    { method: "POST", body, signal },
+    "가져올 파일을 추가하지 못했습니다.",
+  );
 }
 
 export async function processTravelImport(id: string) { await fetchJson(`/imports/${id}/process`, { method: "POST" }, "가져오기 처리를 시작하지 못했습니다."); return getTravelImport(id); }
