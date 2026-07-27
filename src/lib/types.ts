@@ -385,7 +385,9 @@ export interface TravelImportCreateRequestInterface {
 
 export type TravelImportAssetPatchInterface = Partial<Pick<TravelImportAssetInterface,
   "role" | "exclusionReason" | "clusterId"
->>;
+>> & {
+  deleteEmptyClusters?: boolean;
+};
 
 export type TravelImportClusterPatchInterface = Partial<Pick<TravelImportClusterInterface,
   "name" | "address" | "category" | "visibility" | "existingPlaceId" | "latitude" | "longitude" | "representativeAssetId" | "decision" | "mapLink"

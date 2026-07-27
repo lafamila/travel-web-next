@@ -265,7 +265,7 @@ export async function addTravelImportFiles(id: string, files: File[]): Promise<T
 }
 
 export async function processTravelImport(id: string) { await fetchJson(`/imports/${id}/process`, { method: "POST" }, "가져오기 처리를 시작하지 못했습니다."); return getTravelImport(id); }
-export async function patchTravelImportAsset(batchId: string, assetId: string, data: TravelImportAssetPatchInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/${assetId}`, { method: "PATCH", body: JSON.stringify({ role: data.role, exclusionReason: data.exclusionReason, clusterId: data.clusterId }) }, "사진 설정을 저장하지 못했습니다.")); }
+export async function patchTravelImportAsset(batchId: string, assetId: string, data: TravelImportAssetPatchInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/${assetId}`, { method: "PATCH", body: JSON.stringify({ role: data.role, exclusionReason: data.exclusionReason, clusterId: data.clusterId, deleteEmptyClusters: data.deleteEmptyClusters }) }, "사진 설정을 저장하지 못했습니다.")); }
 export async function patchTravelImportCluster(batchId: string, clusterId: string, data: TravelImportClusterPatchInterface) {
   const body = {
     name: data.name,
@@ -287,8 +287,8 @@ export async function patchTravelImportCluster(batchId: string, clusterId: strin
 }
 export async function mergeTravelImportClusters(batchId: string, clusterIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/merge`, { method: "POST", body: JSON.stringify({ clusterIds }) }, "장소 후보를 합치지 못했습니다.")); }
 export async function splitTravelImportCluster(batchId: string, clusterId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/split`, { method: "POST", body: JSON.stringify({ clusterId, assetIds }) }, "장소 후보를 나누지 못했습니다.")); }
-export async function assignTravelImportAssets(batchId: string, clusterId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/${clusterId}/assets/assign`, { method: "POST", body: JSON.stringify({ assetIds }) }, "사진을 장소 초안에 배정하지 못했습니다.")); }
-export async function createTravelImportReassignmentCluster(batchId: string, assetIds: string[]) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/reassign/new-cluster`, { method: "POST", body: JSON.stringify({ assetIds }) }, "선택한 사진으로 새 장소 초안을 만들지 못했습니다.")); }
+export async function assignTravelImportAssets(batchId: string, clusterId: string, assetIds: string[], deleteEmptyClusters = false) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters/${clusterId}/assets/assign`, { method: "POST", body: JSON.stringify({ assetIds, deleteEmptyClusters }) }, "사진을 장소 초안에 배정하지 못했습니다.")); }
+export async function createTravelImportReassignmentCluster(batchId: string, assetIds: string[], deleteEmptyClusters = false) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/assets/reassign/new-cluster`, { method: "POST", body: JSON.stringify({ assetIds, deleteEmptyClusters }) }, "선택한 사진으로 새 장소 초안을 만들지 못했습니다.")); }
 export async function createTravelImportCluster(batchId: string, data: TravelImportClusterCreateRequestInterface) { return normalizeImportBatch(await fetchJson<RawImportBatch>(`/imports/${batchId}/clusters`, { method: "POST", body: JSON.stringify(data) }, "새 장소 초안을 만들지 못했습니다.")); }
 export async function createTravelImportReviewDraft(batchId: string, clusterId: string, data: TravelImportReviewDraftRequestInterface) {
   return normalizeImportBatch(await fetchJson<RawImportBatch>(

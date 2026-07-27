@@ -151,23 +151,51 @@ export function ImportWorkspace() {
     finally { setBusy(null); }
   };
 
+  const confirmEmptyClusterDeletion = (removedAssetIds: string[]) => {
+    if (!batch) return false;
+    const removedIds = new Set(removedAssetIds);
+    const emptiedClusters = batch.clusters.filter((cluster) => {
+      const activeAssetIds = cluster.assetIds.filter((assetId) => {
+        const asset = batch.assets.find((item) => item.id === assetId);
+        return asset && asset.role !== "excluded";
+      });
+      return activeAssetIds.length > 0
+        && activeAssetIds.every((assetId) => removedIds.has(assetId));
+    });
+    if (!emptiedClusters.length) return false;
+    const names = emptiedClusters
+      .map((cluster, index) => `${index + 1}. ${cluster.name || cluster.suggestedName || `#${cluster.id.slice(0, 6)}`}`)
+      .join("\n");
+    return window.confirm(
+      `이 작업 후 다음 클러스터의 사진이 0장이 됩니다.\n\n${names}\n\n빈 클러스터를 삭제할까요?\n확인: 삭제 · 취소: 빈 클러스터 유지`,
+    );
+  };
+
   const assignRole = (role: TravelImportAssetRole, exclusionReason?: TravelImportExclusionReason) => {
     if (!batch || !selectedAssetIds.length) return;
     if (role === "cover" && selectedAssetIds.length !== 1) {
       setError("대표 사진은 한 장만 선택하세요.");
       return;
     }
+    const deleteEmptyClusters = role === "excluded"
+      ? confirmEmptyClusterDeletion(selectedAssetIds)
+      : false;
     void run("role", async () => {
-      const updated = await Promise.all(selectedAssetIds.map((assetId) => {
+      let updatedCount = 0;
+      for (const assetId of selectedAssetIds) {
         const asset = batch.assets.find((item) => item.id === assetId);
         const patch: TravelImportAssetPatchInterface = {
           role,
           exclusionReason: role === "excluded" ? (asset?.isScreenshot ? "screenshot" : exclusionReason || "other") : null,
+          deleteEmptyClusters,
         };
-        return patchTravelImportAsset(batch.id, assetId, patch);
-      }));
-      replaceBatch(await getTravelImport(batch.id));
-      setNotice(`${updated.length}장의 역할을 ${role}(으)로 변경했습니다.`);
+        await patchTravelImportAsset(batch.id, assetId, patch);
+        updatedCount += 1;
+      }
+      const next = await getTravelImport(batch.id);
+      replaceBatch(next);
+      setSelectedClusterIds((current) => current.filter((clusterId) => next.clusters.some((cluster) => cluster.id === clusterId)));
+      setNotice(`${updatedCount}장의 역할을 ${role}(으)로 변경했습니다.`);
     });
   };
 
@@ -238,8 +266,9 @@ export function ImportWorkspace() {
 
   const assignSelectedAssets = async (clusterId: string) => {
     if (!batch || !selectedAssetIds.length) return false;
+    const deleteEmptyClusters = confirmEmptyClusterDeletion(selectedAssetIds);
     return run("assign", async () => {
-      replaceBatch(await assignTravelImportAssets(batch.id, clusterId, selectedAssetIds));
+      replaceBatch(await assignTravelImportAssets(batch.id, clusterId, selectedAssetIds, deleteEmptyClusters));
       setSelectedAssetIds([]);
       setSelectedClusterIds([clusterId]);
       setAssetViewMode("cluster");
@@ -250,8 +279,9 @@ export function ImportWorkspace() {
   const createReassignmentCluster = async () => {
     if (!batch || !selectedAssetIds.length) return false;
     const assetIds = [...selectedAssetIds];
+    const deleteEmptyClusters = confirmEmptyClusterDeletion(assetIds);
     return run("reassign-new", async () => {
-      const next = await createTravelImportReassignmentCluster(batch.id, assetIds);
+      const next = await createTravelImportReassignmentCluster(batch.id, assetIds, deleteEmptyClusters);
       replaceBatch(next);
       const createdClusterId = next.assets.find((asset) => assetIds.includes(asset.id))?.clusterId;
       setSelectedAssetIds([]);
