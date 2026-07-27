@@ -75,7 +75,15 @@ function SelectedPlaceInspector({ cluster, assets, reviewDrafts, places, busy, e
     setEnrichError("");
     try {
       const result = await onEnrich(url);
-      setDraft((current) => ({ ...current, mapLink: result.resolvedUrl, name: result.name || current.name, address: result.address || current.address, latitude: result.latitude, longitude: result.longitude }));
+      setDraft((current) => ({
+        ...current,
+        mapLink: result.resolvedUrl,
+        name: result.name || current.name,
+        address: result.address || current.address,
+        openingHours: result.openingHours || current.openingHours,
+        latitude: result.latitude,
+        longitude: result.longitude,
+      }));
     } catch (reason) {
       setEnrichError(reason instanceof Error ? reason.message : "지도 링크를 처리하지 못했습니다.");
     } finally {

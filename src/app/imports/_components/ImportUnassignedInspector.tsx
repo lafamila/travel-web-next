@@ -69,6 +69,7 @@ export function ImportUnassignedInspector({ selectedAssets, clusters, places, bu
       setLinkVerified(true);
       setName((current) => result.name || current);
       setAddress((current) => result.address || current);
+      setOpeningHours((current) => result.openingHours || current);
       setLatitude(String(result.latitude));
       setLongitude(String(result.longitude));
     } catch (reason) {

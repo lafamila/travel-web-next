@@ -2,20 +2,22 @@
 /* eslint-disable @next/next/no-img-element -- authenticated import media uses API streaming endpoints */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Check, ChevronLeft, ChevronRight, ImageOff, Images, MessageSquareText, Star, Unlink, X } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, ImageOff, Images, MapPinPlus, MessageSquareText, MoveRight, Star, X } from "lucide-react";
 import { getTravelImportAssetPreviewUrl, getTravelImportAssetThumbnailUrl } from "@/lib/api";
-import type { TravelImportAssetInterface, TravelImportAssetRole, TravelImportExclusionReason, TravelImportReviewDraftInterface, TravelImportReviewDraftRequestInterface, TravelImportValidationInterface } from "@/lib/types";
+import type { TravelImportAssetInterface, TravelImportAssetRole, TravelImportClusterInterface, TravelImportExclusionReason, TravelImportReviewDraftInterface, TravelImportReviewDraftRequestInterface, TravelImportValidationInterface } from "@/lib/types";
 
 interface ImportContactSheetProps {
   batchId: string;
   assets: TravelImportAssetInterface[];
+  clusters: TravelImportClusterInterface[];
   reviewDrafts: TravelImportReviewDraftInterface[];
   editingReviewDraft?: TravelImportReviewDraftInterface | null;
   isCreatingReviewDraft: boolean;
   selectedIds: string[];
   onSelectionChange: (ids: string[]) => void;
   onAssignRole: (role: TravelImportAssetRole, exclusionReason?: TravelImportExclusionReason) => void;
-  onUnassign: () => void;
+  onReassign: (clusterId: string) => Promise<boolean>;
+  onCreateReassignmentCluster: () => Promise<boolean>;
   onSaveReviewDraft: (data: TravelImportReviewDraftRequestInterface) => Promise<void>;
   onCancelReviewDraft: () => void;
   scopeClusterId?: string | null;
@@ -38,10 +40,11 @@ const filters: Array<{ value: AssetFilter; label: string }> = [
 const roleLabel: Record<TravelImportAssetRole, string> = { cover: "대표", gallery: "갤러리", review: "후기", excluded: "제외" };
 const PAGE_SIZE = 48;
 
-export function ImportContactSheet({ batchId, assets, reviewDrafts, editingReviewDraft, isCreatingReviewDraft, selectedIds, onSelectionChange, onAssignRole, onUnassign, onSaveReviewDraft, onCancelReviewDraft, scopeClusterId, scopeClusterName, onClearClusterScope, onViewModeChange, busy, validation }: ImportContactSheetProps) {
+export function ImportContactSheet({ batchId, assets, clusters, reviewDrafts, editingReviewDraft, isCreatingReviewDraft, selectedIds, onSelectionChange, onAssignRole, onReassign, onCreateReassignmentCluster, onSaveReviewDraft, onCancelReviewDraft, scopeClusterId, scopeClusterName, onClearClusterScope, onViewModeChange, busy, validation }: ImportContactSheetProps) {
   const [filter, setFilter] = useState<AssetFilter>("all");
   const [focusedId, setFocusedId] = useState<string | null>(selectedIds[selectedIds.length - 1] || null);
   const [previewAssetId, setPreviewAssetId] = useState<string | null>(null);
+  const [reassignOpen, setReassignOpen] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const gridRef = useRef<HTMLDivElement>(null);
   const sentinelRef = useRef<HTMLDivElement>(null);
@@ -153,7 +156,7 @@ export function ImportContactSheet({ batchId, assets, reviewDrafts, editingRevie
         <button type="button" disabled={!selectedIds.length || busy} onClick={() => onAssignRole("gallery")}><Images size={14} />갤러리</button>
         <button type="button" disabled={!selectedIds.length || busy} onClick={() => onAssignRole("review")}><MessageSquareText size={14} />후기</button>
         <button type="button" disabled={!selectedIds.length || busy} onClick={() => onAssignRole("excluded", "other")}><X size={14} />제외</button>
-        {scopeClusterId && <button type="button" disabled={!selectedIds.length || busy} onClick={onUnassign}><Unlink size={14} />배정취소</button>}
+        {scopeClusterId && <button type="button" disabled={!selectedIds.length || busy} onClick={() => setReassignOpen(true)}><MoveRight size={14} />재배정</button>}
       </div>
       <div className="import-contact-body">
         <div ref={gridRef} className="import-photo-grid" role="listbox" aria-label="사진 목록" tabIndex={0} onKeyDown={handleGridKeyDown}>
@@ -225,7 +228,70 @@ export function ImportContactSheet({ batchId, assets, reviewDrafts, editingRevie
           hasNext={filtered[filtered.length - 1]?.id !== previewAsset.id}
         />
       )}
+      {reassignOpen && scopeClusterId && (
+        <ReassignmentDialog
+          clusters={clusters}
+          currentClusterId={scopeClusterId}
+          selectedCount={selectedIds.length}
+          busy={busy}
+          onClose={() => setReassignOpen(false)}
+          onReassign={async (clusterId) => {
+            if (await onReassign(clusterId)) setReassignOpen(false);
+          }}
+          onCreate={async () => {
+            if (await onCreateReassignmentCluster()) setReassignOpen(false);
+          }}
+        />
+      )}
     </section>
+  );
+}
+
+function ReassignmentDialog({ clusters, currentClusterId, selectedCount, busy, onClose, onReassign, onCreate }: {
+  clusters: TravelImportClusterInterface[];
+  currentClusterId: string;
+  selectedCount: number;
+  busy: boolean;
+  onClose: () => void;
+  onReassign: (clusterId: string) => Promise<void>;
+  onCreate: () => Promise<void>;
+}) {
+  const targets = clusters
+    .map((cluster, index) => ({ cluster, number: index + 1 }))
+    .filter(({ cluster }) => cluster.id !== currentClusterId);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !busy) onClose();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [busy, onClose]);
+
+  return (
+    <div className="import-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
+      <div className="import-dialog import-reassign-dialog" role="dialog" aria-modal="true" aria-labelledby="reassign-title">
+        <div className="import-dialog-heading">
+          <div><span className="import-eyebrow">사진 {selectedCount}장</span><h2 id="reassign-title">다른 장소로 재배정</h2></div>
+          <button type="button" disabled={busy} onClick={onClose} aria-label="재배정 닫기"><X size={16} /></button>
+        </div>
+        <div className="import-reassign-list">
+          {targets.map(({ cluster, number }) => (
+            <button type="button" key={cluster.id} disabled={busy} onClick={() => void onReassign(cluster.id)}>
+              <span>#{String(number).padStart(2, "0")}</span>
+              <strong>{cluster.name || cluster.suggestedName || "이름 없는 장소"}</strong>
+              <small>{cluster.assetIds.length}장</small>
+              <MoveRight size={14} />
+            </button>
+          ))}
+          {!targets.length && <p>재배정할 다른 장소 초안이 없습니다.</p>}
+        </div>
+        <div className="import-reassign-create">
+          <p>선택 사진의 중심 좌표에 빈 장소 초안을 추가합니다.</p>
+          <button type="button" disabled={busy || !selectedCount} onClick={() => void onCreate()}><MapPinPlus size={14} />새 클러스터 생성</button>
+        </div>
+      </div>
+    </div>
   );
 }
 
