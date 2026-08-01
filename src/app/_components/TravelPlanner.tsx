@@ -10,10 +10,14 @@ import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { MapBounds } from './TravelMapBoard';
 import {
+  ArchiveRestore,
   ChevronRight,
+  MapPinPlus,
   MousePointer2,
   Search,
+  SlidersHorizontal,
 } from 'lucide-react';
+import { DeletedPlacesModal } from './DeletedPlacesModal';
 import { ImageGalleryModal } from './ImageGalleryModal';
 import {
   createTravelPlace,
@@ -35,7 +39,9 @@ import type {
   TravelCourseImportPayloadInterface,
   TravelCourseInterface,
   TravelAccountInterface,
+  TravelMapLinkResolutionInterface,
   TravelPlaceCategory,
+  TravelPlaceExpectation,
   TravelPlaceInterface,
   TravelPlaceRequestInterface,
   TravelReviewRequestInterface,
@@ -169,6 +175,7 @@ const DEFAULT_CENTER = {
 const DEFAULT_PLACE_FORM = {
   name: '',
   category: 'other' as TravelPlaceCategory,
+  expectation: 'ordinary' as TravelPlaceExpectation,
   latitude: String(DEFAULT_CENTER.latitude),
   longitude: String(DEFAULT_CENTER.longitude),
   address: '',
@@ -188,6 +195,8 @@ const DEFAULT_REVIEW_FORM = {
 
 type TopPanelMode = 'export' | 'import' | null;
 type EditorMode = 'create' | 'edit' | null;
+type ExpectationFilter = 'all' | TravelPlaceExpectation;
+type VisitFilter = 'all' | 'unvisited' | 'visited';
 
 interface TravelPlannerProps {
   ownerFilter: TravelAccountInterface | null;
@@ -202,7 +211,14 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>(null);
   const [topPanelMode, setTopPanelMode] = useState<TopPanelMode>(null);
+  const [expectationFilter, setExpectationFilter] = useState<ExpectationFilter>('all');
+  const [visitFilter, setVisitFilter] = useState<VisitFilter>('all');
   const [placesOpen, setPlacesOpen] = useState(true);
+  const [deletedPlacesOpen, setDeletedPlacesOpen] = useState(false);
+  const [duplicatePrompt, setDuplicatePrompt] = useState<{
+    existingName: string;
+    resolved: TravelMapLinkResolutionInterface;
+  } | null>(null);
   const [draftPosition, setDraftPosition] = useState<{
     latitude: number;
     longitude: number;
@@ -242,9 +258,15 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const boundsRef = useRef<MapBounds | null>(null);
 
   const selectedPlace = places.find((place) => place.id === selectedPlaceId) ?? null;
-  const displayedPlaces = ownerFilter
-    ? places.filter((place) => place.ownerAccountId === ownerFilter.accountId)
-    : places;
+  const displayedPlaces = places.filter((place) => {
+    const matchesOwner = !ownerFilter || place.ownerAccountId === ownerFilter.accountId;
+    const matchesExpectation = expectationFilter === 'all' || place.expectation === expectationFilter;
+    const matchesVisit = visitFilter === 'all' || (
+      visitFilter === 'visited' ? place.reviewCount > 0 : place.reviewCount === 0
+    );
+    return matchesOwner && matchesExpectation && matchesVisit;
+  });
+  const hasPlaceFilters = expectationFilter !== 'all' || visitFilter !== 'all';
   const selectedCourse = courses.find((course) => course.id === selectedCourseId) ?? null;
   const canResolveMapLink = user?.permission === 'admin' || user?.permission === 'superadmin';
   const canManageSelectedPlace = Boolean(
@@ -280,6 +302,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setPlaceForm({
       name: place.name,
       category: place.category,
+      expectation: place.expectation,
       latitude: String(place.latitude),
       longitude: String(place.longitude),
       address: place.address ?? '',
@@ -297,7 +320,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setNewPlaceFiles([]);
   };
 
-  const loadTravelData = async (preferredPlaceId?: string, preferredCourseId?: string) => {
+  const loadTravelData = async (
+    preferredPlaceId?: string | null,
+    preferredCourseId?: string,
+  ) => {
     setIsLoading(true);
     setError(null);
 
@@ -307,7 +333,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
       setPlaces(placeList);
 
-      const nextPlaceId = preferredPlaceId ?? selectedPlaceId ?? null;
+      const nextPlaceId = preferredPlaceId === null
+        ? null
+        : preferredPlaceId ?? selectedPlaceId ?? null;
       if (nextPlaceId) {
         const detail = await getTravelPlace(nextPlaceId);
         setPlaces((prev) =>
@@ -373,6 +401,34 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     syncPlaceForm(null, coords);
   };
 
+  const openResolvedCreateEditor = (resolved: TravelMapLinkResolutionInterface) => {
+    const coords = {
+      latitude: resolved.latitude,
+      longitude: resolved.longitude,
+    };
+    setCenter(coords);
+    setLookupQuery(resolved.name);
+    setSelectedPlaceId(null);
+    setDraftPosition(coords);
+    setEditorMode('create');
+    setReviewComposerOpen(false);
+    setPlaceForm({
+      ...DEFAULT_PLACE_FORM,
+      name: resolved.name,
+      latitude: coords.latitude.toFixed(6),
+      longitude: coords.longitude.toFixed(6),
+      address: resolved.address ?? '',
+      openingHours: resolved.openingHours ?? '',
+      category: mapPrimaryTypeToCategory(resolved.primaryType),
+    });
+    setPlacePhotoUrls(resolved.coverImageUrl ? [resolved.coverImageUrl] : []);
+    setPlaceCoverMediaId(null);
+    setPlacePhotoMediaIds([]);
+    setPlaceExternalCoverImageUrl(resolved.coverImageUrl ?? null);
+    setPlaceExternalPhotoUrls(resolved.coverImageUrl ? [resolved.coverImageUrl] : []);
+    setNewPlaceFiles([]);
+  };
+
   const openEditEditor = async (placeId: string) => {
     setDraftPosition(null);
     setEditorMode('edit');
@@ -388,12 +444,14 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         latitude: detail.latitude,
         longitude: detail.longitude,
       });
+      return true;
     } catch (loadError) {
       setError(
         loadError instanceof Error
           ? loadError.message
           : '장소 정보를 불러오지 못했습니다.',
       );
+      return false;
     }
   };
 
@@ -405,6 +463,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setReviewFiles([]);
     setReviewComposerOpen(false);
     setNewPlaceFiles([]);
+    setDuplicatePrompt(null);
   };
 
   const handleMapPick = (coords: { latitude: number; longitude: number }) => {
@@ -475,29 +534,15 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           .sort((left, right) => left.distance - right.distance)[0]?.place;
 
         if (duplicate) {
-          void openEditEditor(duplicate.id);
+          const opened = await openEditEditor(duplicate.id);
+          if (opened) {
+            setDuplicatePrompt({
+              existingName: duplicate.name,
+              resolved,
+            });
+          }
         } else {
-          // Open create form with auto-filled data
-          setSelectedPlaceId(null);
-          setDraftPosition(coords);
-          setEditorMode('create');
-          setPlaceForm({
-            ...DEFAULT_PLACE_FORM,
-            name: resolved.name,
-            latitude: coords.latitude.toFixed(6),
-            longitude: coords.longitude.toFixed(6),
-            address: resolved.address ?? '',
-            openingHours: resolved.openingHours ?? '',
-            category: mapPrimaryTypeToCategory(resolved.primaryType),
-          });
-          setPlacePhotoUrls(resolved.coverImageUrl ? [resolved.coverImageUrl] : []);
-          setPlaceCoverMediaId(null);
-          setPlacePhotoMediaIds([]);
-          setPlaceExternalCoverImageUrl(resolved.coverImageUrl ?? null);
-          setPlaceExternalPhotoUrls(
-            resolved.coverImageUrl ? [resolved.coverImageUrl] : [],
-          );
-          setNewPlaceFiles([]);
+          openResolvedCreateEditor(resolved);
         }
       } catch (err) {
         setError(
@@ -618,6 +663,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       const payload: TravelPlaceRequestInterface = {
         name: placeForm.name,
         category: placeForm.category,
+        expectation: placeForm.expectation,
         latitude: Number(placeForm.latitude),
         longitude: Number(placeForm.longitude),
         address: placeForm.address || undefined,
@@ -666,6 +712,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     if (!selectedPlaceId) {
       return;
     }
+    const placeName = selectedPlace?.name || '이 장소';
+    if (!window.confirm(`"${placeName}"을 삭제하시겠습니까?\n삭제한 장소는 삭제된 장소 메뉴에서 복원할 수 있습니다.`)) {
+      return;
+    }
 
     setIsSaving(true);
     setError(null);
@@ -673,7 +723,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     try {
       await deleteTravelPlace(selectedPlaceId);
       dismissEditor();
-      await loadTravelData(undefined, selectedCourseId ?? undefined);
+      await loadTravelData(null, selectedCourseId ?? undefined);
     } catch (deleteError) {
       setError(
         deleteError instanceof Error
@@ -683,6 +733,20 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     } finally {
       setIsSaving(false);
     }
+  };
+
+  const handlePlaceRestored = (restoredPlace: TravelPlaceInterface) => {
+    const bounds = boundsRef.current;
+    const isInsideCurrentBounds = !bounds || (
+      restoredPlace.latitude >= bounds.swLat &&
+      restoredPlace.latitude <= bounds.neLat &&
+      restoredPlace.longitude >= bounds.swLng &&
+      restoredPlace.longitude <= bounds.neLng
+    );
+    setPlaces((current) => isInsideCurrentBounds
+      ? [restoredPlace, ...current.filter((place) => place.id !== restoredPlace.id)]
+      : current.filter((place) => place.id !== restoredPlace.id));
+    setError(null);
   };
 
   const handleReviewSubmit = async () => {
@@ -870,6 +934,21 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                   {category.label}
                 </option>
               ))}
+            </select>
+          </label>
+
+          <label className="text-sm text-white/60">
+            기대도
+            <select
+              className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
+              value={placeForm.expectation}
+              onChange={(event) => setPlaceForm((prev) => ({
+                ...prev,
+                expectation: event.target.value as TravelPlaceExpectation,
+              }))}
+            >
+              <option value="ordinary" className="bg-slate-950">평범</option>
+              <option value="confident" className="bg-slate-950">확신</option>
             </select>
           </label>
 
@@ -1204,6 +1283,22 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           ) : null}
         </div>
       ) : null}
+
+      {editorMode === 'edit' && selectedPlace ? (
+        <div className="border-t border-white/10 pt-3">
+          <button
+            type="button"
+            className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/[0.035] px-3 py-2.5 text-sm font-medium text-white/65 transition hover:border-cyan-200/25 hover:bg-cyan-200/5 hover:text-cyan-50"
+            onClick={() => openCreateEditor({
+              latitude: selectedPlace.latitude,
+              longitude: selectedPlace.longitude,
+            })}
+          >
+            <MapPinPlus size={16} aria-hidden="true" />
+            이 위치에 다른 장소 추가하기
+          </button>
+        </div>
+      ) : null}
     </div>
   );
 
@@ -1379,6 +1474,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                       {place.address || place.description || place.specialNotes || ''}
                     </p>
                     <div className="flex flex-wrap gap-2">
+                      <span className="rounded-full bg-[#e9e3d9] px-2.5 py-0.5 text-xs font-medium text-[#5f554c]">
+                        {place.expectation === 'confident' ? '확신' : '평범'}
+                      </span>
+                      <span className="rounded-full bg-[#e9e3d9] px-2.5 py-0.5 text-xs text-[#6e6258]">
+                        {place.reviewCount > 0 ? `방문 ${place.reviewCount}` : '미방문'}
+                      </span>
                       {place.tags.slice(0, 3).map((tag) => (
                         <span key={tag} className="rounded-full bg-[#f0ede6] px-2.5 py-0.5 text-xs text-[#6e6258]">
                           #{tag}
@@ -1392,7 +1493,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           </div>
         ) : (
           <div className="rounded-[1.05rem] border border-dashed border-[#2d261e]/20 bg-white/50 p-4 text-sm leading-6 text-[#6e6258]">
-            {ownerFilter ? '이 친구가 공개한 장소가 없습니다.' : '저장된 장소가 없습니다.'}
+            {hasPlaceFilters
+              ? '선택한 필터에 맞는 장소가 없습니다.'
+              : ownerFilter
+                ? '이 친구가 공개한 장소가 없습니다.'
+                : '저장된 장소가 없습니다.'}
           </div>
         )}
       </div>
@@ -1548,8 +1653,51 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                     {isResolving ? '검색 중' : '이동'}
                   </button>
                 </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 text-xs text-white/55">
+                <span className="inline-flex items-center gap-1.5 pr-1 font-medium text-white/45">
+                  <SlidersHorizontal size={14} aria-hidden="true" /> 필터
+                </span>
+                <label className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2">
+                  <span className="text-white/35">기대</span>
+                  <select
+                    className="bg-transparent font-medium text-white/75 outline-none"
+                    value={expectationFilter}
+                    onChange={(event) => setExpectationFilter(event.target.value as ExpectationFilter)}
+                    aria-label="기대도 필터"
+                  >
+                    <option value="all" className="bg-slate-950">전체</option>
+                    <option value="ordinary" className="bg-slate-950">평범</option>
+                    <option value="confident" className="bg-slate-950">확신</option>
+                  </select>
+                </label>
+                <label className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2">
+                  <span className="text-white/35">방문</span>
+                  <select
+                    className="bg-transparent font-medium text-white/75 outline-none"
+                    value={visitFilter}
+                    onChange={(event) => setVisitFilter(event.target.value as VisitFilter)}
+                    aria-label="방문 여부 필터"
+                  >
+                    <option value="all" className="bg-slate-950">전체</option>
+                    <option value="unvisited" className="bg-slate-950">미방문</option>
+                    <option value="visited" className="bg-slate-950">방문</option>
+                  </select>
+                </label>
+                <span className="text-white/35">{displayedPlaces.length}곳</span>
+                <button
+                  type="button"
+                  className="ml-auto inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/10 bg-white/5 px-2.5 text-white/55 transition hover:border-white/25 hover:text-white"
+                  onClick={() => setDeletedPlacesOpen(true)}
+                  title="삭제된 장소 열기"
+                  aria-label="삭제된 장소 열기"
+                >
+                  <ArchiveRestore size={15} aria-hidden="true" />
+                  <span className="hidden sm:inline">삭제된 장소</span>
+                </button>
                 {canResolveMapLink ? (
-                  <span className="self-center rounded-full border border-sky-300/20 bg-sky-300/5 px-3 py-1 text-xs text-sky-100/65">Admin · Google · Kakao · Naver</span>
+                  <span className="hidden rounded-full border border-sky-300/20 bg-sky-300/5 px-2.5 py-1 text-sky-100/60 xl:inline">Admin · Google · Kakao · Naver</span>
                 ) : null}
               </div>
 
@@ -1559,12 +1707,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           </div>
 
           {error ? (
-            <div className="absolute inset-x-3 top-[82px] z-20 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3 py-2.5 text-sm text-rose-100 backdrop-blur md:inset-x-4">
+            <div className="absolute inset-x-3 top-[152px] z-20 rounded-xl border border-rose-400/30 bg-rose-500/15 px-3 py-2.5 text-sm text-rose-100 backdrop-blur sm:top-[122px] md:inset-x-4">
               {error}
             </div>
           ) : null}
 
-          <div className="h-[620px] pt-[92px] lg:h-full lg:min-h-[780px]">
+          <div className="h-[620px] pt-[164px] sm:pt-[134px] lg:h-full lg:min-h-[780px]">
             <TravelMapBoard
               places={displayedPlaces}
               center={center}
@@ -1618,6 +1766,47 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           ))}
           onClose={() => setPhotoViewer(null)}
         />
+      ) : null}
+
+      {deletedPlacesOpen ? (
+        <DeletedPlacesModal
+          onClose={() => setDeletedPlacesOpen(false)}
+          onRestored={handlePlaceRestored}
+        />
+      ) : null}
+
+      {duplicatePrompt ? (
+        <div
+          className="fixed inset-0 z-[160] grid place-items-center bg-black/72 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="duplicate-place-title"
+        >
+          <section className="w-full max-w-md rounded-2xl border border-white/12 bg-[#08111f] p-5 shadow-[0_28px_90px_rgba(0,0,0,.68)]">
+            <p className="text-xs font-semibold uppercase tracking-[.18em] text-amber-200/60">중복 장소 확인</p>
+            <h2 id="duplicate-place-title" className="mt-2 text-lg font-semibold text-white">
+              {duplicatePrompt.existingName}
+            </h2>
+            <p className="mt-3 text-sm leading-6 text-white/65">
+              이미 존재하는 장소입니다. 새로운 장소로 추가하시겠습니까?
+            </p>
+            <div className="mt-5 flex justify-end gap-2">
+              <Button variant="ghost" className="border border-white/10 text-white/70 hover:bg-white/5" onClick={() => setDuplicatePrompt(null)}>
+                아니요
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => {
+                  const { resolved } = duplicatePrompt;
+                  setDuplicatePrompt(null);
+                  openResolvedCreateEditor(resolved);
+                }}
+              >
+                예, 새 장소로 추가
+              </Button>
+            </div>
+          </section>
+        </div>
       ) : null}
     </div>
   );

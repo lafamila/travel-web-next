@@ -217,9 +217,11 @@ export async function getTravelPlaces(bbox?: { swLat: number; swLng: number; neL
 }
 
 export const getTravelPlace = (id: string) => fetchJson<TravelPlaceInterface>(`/places/${id}`, undefined, "장소를 불러오지 못했습니다.");
+export const getDeletedTravelPlaces = () => fetchJson<TravelPlaceInterface[]>("/places/deleted", undefined, "삭제된 장소를 불러오지 못했습니다.");
 export const createTravelPlace = (data: TravelPlaceRequestInterface) => fetchJson<TravelPlaceInterface>("/places", { method: "POST", body: JSON.stringify(data) }, "장소를 등록하지 못했습니다.");
 export const updateTravelPlace = (id: string, data: Partial<TravelPlaceRequestInterface>) => fetchJson<TravelPlaceInterface>(`/places/${id}`, { method: "PUT", body: JSON.stringify(data) }, "장소를 수정하지 못했습니다.");
 export const deleteTravelPlace = (id: string) => fetchVoid(`/places/${id}`, { method: "DELETE" }, "장소를 삭제하지 못했습니다.");
+export const restoreTravelPlace = (id: string) => fetchJson<TravelPlaceInterface>(`/places/${id}/restore`, { method: "POST" }, "장소를 복원하지 못했습니다.");
 export const createTravelReview = (id: string, data: TravelReviewRequestInterface) => fetchJson<TravelReviewInterface>(`/places/${id}/reviews`, { method: "POST", body: JSON.stringify(data) }, "후기를 저장하지 못했습니다.");
 export const resolveTravelMapLink = (url: string) => fetchJson<TravelMapLinkResolutionInterface>("/places/resolve-map-link", { method: "POST", body: JSON.stringify({ url }) }, "지도 링크를 처리하지 못했습니다.");
 

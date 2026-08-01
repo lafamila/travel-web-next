@@ -1,5 +1,6 @@
 export type TravelPermission = "visitor" | "user" | "admin" | "superadmin";
 export type TravelVisibility = "public" | "private";
+export type TravelPlaceExpectation = "ordinary" | "confident";
 
 export interface TravelUserInterface {
   id: string;
@@ -75,6 +76,7 @@ export interface TravelReviewInterface {
 export interface TravelPlaceInterface {
   id: string;
   category: TravelPlaceCategory;
+  expectation: TravelPlaceExpectation;
   name: string;
   latitude: number;
   longitude: number;
@@ -97,6 +99,8 @@ export interface TravelPlaceInterface {
   isOwner?: boolean;
   canEdit?: boolean;
   reviews: TravelReviewInterface[];
+  reviewCount: number;
+  deletedAt: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -130,6 +134,7 @@ export interface TravelCourseInterface {
 export interface TravelPlaceRequestInterface {
   name: string;
   category: TravelPlaceCategory;
+  expectation: TravelPlaceExpectation;
   latitude: number;
   longitude: number;
   address?: string;
