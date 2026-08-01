@@ -36,6 +36,41 @@ interface TravelMapBoardProps {
 }
 
 const OPEN_FREE_MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
+const MARKER_SIZE = 42;
+
+function buildMarkerOffsets(places: TravelPlaceInterface[]) {
+  const coordinateGroups = new Map<string, TravelPlaceInterface[]>();
+  places.forEach((place) => {
+    const key = `${place.latitude}:${place.longitude}`;
+    const group = coordinateGroups.get(key) ?? [];
+    group.push(place);
+    coordinateGroups.set(key, group);
+  });
+
+  const offsets = new Map<string, [number, number]>();
+  coordinateGroups.forEach((group) => {
+    const sorted = [...group].sort((left, right) => left.id.localeCompare(right.id));
+    if (sorted.length === 1) {
+      offsets.set(sorted[0].id, [0, 0]);
+      return;
+    }
+    if (sorted.length === 2) {
+      offsets.set(sorted[0].id, [-MARKER_SIZE / 2 - 2, 0]);
+      offsets.set(sorted[1].id, [MARKER_SIZE / 2 + 2, 0]);
+      return;
+    }
+
+    const radius = Math.max(26, sorted.length * 7);
+    sorted.forEach((place, index) => {
+      const angle = (index / sorted.length) * Math.PI * 2 - Math.PI / 2;
+      offsets.set(place.id, [
+        Math.round(Math.cos(angle) * radius),
+        Math.round(Math.sin(angle) * radius),
+      ]);
+    });
+  });
+  return offsets;
+}
 
 function buildMarkerContent(options: {
   name: string;
@@ -133,6 +168,18 @@ export function TravelMapBoard({
     map.addControl(geolocateControl, 'bottom-right');
     mapRef.current = map;
 
+    let resizeFrame: number | null = null;
+    const resizeObserver = new ResizeObserver(() => {
+      if (resizeFrame !== null) {
+        window.cancelAnimationFrame(resizeFrame);
+      }
+      resizeFrame = window.requestAnimationFrame(() => {
+        map.resize();
+        resizeFrame = null;
+      });
+    });
+    resizeObserver.observe(containerRef.current);
+
     map.on('load', () => {
       setMapReady(true);
       // Emit initial bounds
@@ -165,6 +212,10 @@ export function TravelMapBoard({
     });
 
     return () => {
+      resizeObserver.disconnect();
+      if (resizeFrame !== null) {
+        window.cancelAnimationFrame(resizeFrame);
+      }
       draftMarkerRef.current?.remove();
       markers.forEach((marker) => marker.remove());
       markers.clear();
@@ -190,6 +241,7 @@ export function TravelMapBoard({
     }
 
     const activeIds = new Set(places.map((place) => place.id));
+    const markerOffsets = buildMarkerOffsets(places);
     markersRef.current.forEach((marker, placeId) => {
       if (!activeIds.has(placeId)) {
         marker.remove();
@@ -265,6 +317,7 @@ export function TravelMapBoard({
       const marker = new Marker({
         element,
         anchor: 'bottom',
+        offset: markerOffsets.get(place.id) ?? [0, 0],
       })
         .setLngLat([place.longitude, place.latitude])
         .addTo(map);

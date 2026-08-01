@@ -16,6 +16,7 @@ import {
   MousePointer2,
   Search,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { DeletedPlacesModal } from './DeletedPlacesModal';
 import { ImageGalleryModal } from './ImageGalleryModal';
@@ -225,6 +226,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   } | null>(null);
   const [center, setCenter] = useState(DEFAULT_CENTER);
   const [lookupQuery, setLookupQuery] = useState('');
+  const [keywordFilter, setKeywordFilter] = useState<string | null>(null);
   const [placeForm, setPlaceForm] = useState(DEFAULT_PLACE_FORM);
   const [placePhotoUrls, setPlacePhotoUrls] = useState<string[]>([]);
   const [placeCoverMediaId, setPlaceCoverMediaId] = useState<string | null>(null);
@@ -266,7 +268,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     );
     return matchesOwner && matchesExpectation && matchesVisit;
   });
-  const hasPlaceFilters = expectationFilter !== 'all' || visitFilter !== 'all';
+  const hasPlaceFilters = Boolean(keywordFilter) || expectationFilter !== 'all' || visitFilter !== 'all';
   const selectedCourse = courses.find((course) => course.id === selectedCourseId) ?? null;
   const canResolveMapLink = user?.permission === 'admin' || user?.permission === 'superadmin';
   const canManageSelectedPlace = Boolean(
@@ -323,13 +325,15 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const loadTravelData = async (
     preferredPlaceId?: string | null,
     preferredCourseId?: string,
+    keywordOverride?: string | null,
   ) => {
     setIsLoading(true);
     setError(null);
 
     try {
-      const bbox = boundsRef.current ?? undefined;
-      const placeList = await getTravelPlaces(bbox);
+      const activeKeyword = keywordOverride === undefined ? keywordFilter : keywordOverride;
+      const bbox = activeKeyword ? undefined : boundsRef.current ?? undefined;
+      const placeList = await getTravelPlaces(bbox, activeKeyword ?? undefined);
 
       setPlaces(placeList);
 
@@ -493,6 +497,21 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
   const handleLookup = async () => {
     if (!lookupQuery.trim()) {
+      setKeywordFilter(null);
+      setIsResolving(true);
+      setError(null);
+      try {
+        const placeList = await getTravelPlaces(boundsRef.current ?? undefined);
+        setPlaces(placeList);
+      } catch (lookupError) {
+        setError(
+          lookupError instanceof Error
+            ? lookupError.message
+            : '장소를 불러오지 못했습니다.',
+        );
+      } finally {
+        setIsResolving(false);
+      }
       return;
     }
 
@@ -506,6 +525,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       }
       setIsResolving(true);
       setError(null);
+      setKeywordFilter(null);
       try {
         const resolved = await resolveTravelMapLink(trimmed);
         const coords = { latitude: resolved.latitude, longitude: resolved.longitude };
@@ -563,32 +583,71 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         latitude: parts[0],
         longitude: parts[1],
       };
+      if (keywordFilter) {
+        setKeywordFilter(null);
+        setIsResolving(true);
+        setError(null);
+        try {
+          setPlaces(await getTravelPlaces());
+        } catch (lookupError) {
+          setError(
+            lookupError instanceof Error
+              ? lookupError.message
+              : '장소를 불러오지 못했습니다.',
+          );
+        } finally {
+          setIsResolving(false);
+        }
+      }
       setCenter(coords);
       return;
     }
 
-    // ── Text search among existing places ──
-    const match = places.find((place) => {
-      const haystack = [
-        place.name,
-        place.address ?? '',
-        place.description ?? '',
-      ]
-        .join(' ')
-        .toLowerCase();
-      return haystack.includes(normalized);
-    });
-
-    if (!match) {
-      setError('저장된 장소명/주소, lat,lng, 또는 지도 링크를 입력하세요.');
-      return;
+    // ── Text filter across every accessible registered place ──
+    setIsResolving(true);
+    setError(null);
+    try {
+      const matches = await getTravelPlaces(undefined, trimmed);
+      setKeywordFilter(trimmed);
+      setPlaces(matches);
+      if (selectedPlaceId && !matches.some((place) => place.id === selectedPlaceId)) {
+        setSelectedPlaceId(null);
+        setEditorMode(null);
+        setDraftPosition(null);
+      }
+      if (matches[0]) {
+        setCenter({
+          latitude: matches[0].latitude,
+          longitude: matches[0].longitude,
+        });
+      }
+    } catch (lookupError) {
+      setError(
+        lookupError instanceof Error
+          ? lookupError.message
+          : '장소를 검색하지 못했습니다.',
+      );
+    } finally {
+      setIsResolving(false);
     }
+  };
 
-    setCenter({
-      latitude: match.latitude,
-      longitude: match.longitude,
-    });
-    void openEditEditor(match.id);
+  const clearKeywordFilter = async () => {
+    setLookupQuery('');
+    setKeywordFilter(null);
+    setIsResolving(true);
+    setError(null);
+    try {
+      setPlaces(await getTravelPlaces(boundsRef.current ?? undefined));
+    } catch (lookupError) {
+      setError(
+        lookupError instanceof Error
+          ? lookupError.message
+          : '장소를 불러오지 못했습니다.',
+      );
+    } finally {
+      setIsResolving(false);
+    }
   };
 
   const uploadImageFiles = async (files: File[], folder: string) => {
@@ -1634,7 +1693,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                   </div>
                   <input
                     className="min-w-0 flex-1 bg-transparent py-2.5 pr-3 text-sm outline-none placeholder:text-[#8b8176]"
-                    placeholder={canResolveMapLink ? '장소명, lat,lng 또는 지도 링크 붙여넣기' : '저장된 장소명, 주소 또는 lat,lng'}
+                    placeholder={canResolveMapLink ? '장소 정보 검색, lat,lng 또는 지도 링크' : '장소 정보 검색 또는 lat,lng'}
                     value={lookupQuery}
                     onChange={(event) => setLookupQuery(event.target.value)}
                     onKeyDown={(event) => {
@@ -1650,7 +1709,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                     className="m-1 inline-flex items-center gap-2 rounded-[0.8rem] bg-[#2d261e] px-3 py-2 text-sm font-semibold text-white transition hover:bg-[#3b332a] disabled:opacity-55"
                   >
                     <MousePointer2 size={16} />
-                    {isResolving ? '검색 중' : '이동'}
+                    {isResolving ? '검색 중' : '검색'}
                   </button>
                 </div>
               </div>
@@ -1685,6 +1744,18 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                     <option value="visited" className="bg-slate-950">방문</option>
                   </select>
                 </label>
+                {keywordFilter ? (
+                  <button
+                    type="button"
+                    onClick={() => void clearKeywordFilter()}
+                    className="inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-lg border border-sky-300/25 bg-sky-300/10 px-2.5 font-medium text-sky-100 transition hover:border-sky-300/45 hover:bg-sky-300/15"
+                    title="검색 필터 해제"
+                  >
+                    <Search size={12} aria-hidden="true" />
+                    <span className="truncate">{keywordFilter}</span>
+                    <X size={12} aria-hidden="true" />
+                  </button>
+                ) : null}
                 <span className="text-white/35">{displayedPlaces.length}곳</span>
                 <button
                   type="button"

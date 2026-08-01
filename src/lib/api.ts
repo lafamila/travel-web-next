@@ -208,12 +208,22 @@ export const forceRefreshTravelSession = () => fetchJson<TravelUserInterface>(
   "승인된 권한으로 세션을 갱신하지 못했습니다.",
 );
 
-export async function getTravelPlaces(bbox?: { swLat: number; swLng: number; neLat: number; neLng: number }) {
-  const query = bbox ? `?${new URLSearchParams({
-    sw_lat: String(bbox.swLat), sw_lng: String(bbox.swLng),
-    ne_lat: String(bbox.neLat), ne_lng: String(bbox.neLng),
-  })}` : "";
-  return fetchJson<TravelPlaceInterface[]>(`/places${query}`, undefined, "장소를 불러오지 못했습니다.");
+export async function getTravelPlaces(
+  bbox?: { swLat: number; swLng: number; neLat: number; neLng: number },
+  query?: string,
+) {
+  const params = new URLSearchParams();
+  if (bbox) {
+    params.set("sw_lat", String(bbox.swLat));
+    params.set("sw_lng", String(bbox.swLng));
+    params.set("ne_lat", String(bbox.neLat));
+    params.set("ne_lng", String(bbox.neLng));
+  }
+  if (query?.trim()) {
+    params.set("q", query.trim());
+  }
+  const suffix = params.size ? `?${params}` : "";
+  return fetchJson<TravelPlaceInterface[]>(`/places${suffix}`, undefined, "장소를 불러오지 못했습니다.");
 }
 
 export const getTravelPlace = (id: string) => fetchJson<TravelPlaceInterface>(`/places/${id}`, undefined, "장소를 불러오지 못했습니다.");
