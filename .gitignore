@@ -21,3 +21,5 @@ yarn-error.log*
 .vercel
 *.tsbuildinfo
 next-env.d.ts
+.build-artifacts-state.json
+.build-artifacts-staging/
