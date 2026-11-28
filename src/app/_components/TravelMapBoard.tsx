@@ -13,6 +13,7 @@ import maplibregl, {
 } from 'maplibre-gl';
 import type { TravelPlaceCategory, TravelPlaceInterface } from '@/lib/types';
 import { createAirportOverlay } from '@/lib/mapAirports';
+import { MAP_PIN_HEIGHT, MAP_PIN_SHAPE, MAP_PIN_TIP_X, MAP_PIN_TIP_Y, MAP_PIN_WIDTH } from '@/lib/mapPin';
 import { localizeAreaLabels, setKoreanAreaLabels } from '@/lib/mapAreaLabels';
 
 interface FloatingPanelAnchor {
@@ -140,11 +141,50 @@ function buildMarkerOffsets(places: TravelPlaceInterface[]) {
   return offsets;
 }
 
+function buildCategoryPin(category: TravelPlaceCategory, [offsetX, offsetY]: [number, number]) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const pin = document.createElementNS(namespace, 'svg');
+  pin.setAttribute('class', 'travel-marker__pin');
+  pin.setAttribute('viewBox', `0 0 ${MAP_PIN_WIDTH} ${MAP_PIN_HEIGHT}`);
+  pin.setAttribute('aria-hidden', 'true');
+
+  if (offsetX || offsetY) {
+    const locationX = String(MAP_PIN_TIP_X - offsetX);
+    const locationY = String(MAP_PIN_TIP_Y - offsetY);
+    const leader = document.createElementNS(namespace, 'line');
+    leader.setAttribute('class', 'travel-marker__leader');
+    leader.setAttribute('x1', String(MAP_PIN_TIP_X));
+    leader.setAttribute('y1', String(MAP_PIN_TIP_Y));
+    leader.setAttribute('x2', locationX);
+    leader.setAttribute('y2', locationY);
+    const location = document.createElementNS(namespace, 'circle');
+    location.setAttribute('class', 'travel-marker__location');
+    location.setAttribute('cx', locationX);
+    location.setAttribute('cy', locationY);
+    location.setAttribute('r', '2');
+    pin.append(leader, location);
+  }
+
+  const shape = document.createElementNS(namespace, 'path');
+  shape.setAttribute('class', 'travel-marker__shape');
+  shape.setAttribute('d', MAP_PIN_SHAPE);
+  const icon = document.createElementNS(namespace, 'use');
+  icon.setAttribute('class', 'travel-marker__icon');
+  icon.setAttribute('href', `/maps/place-category-icons.svg#${category}`);
+  icon.setAttribute('x', '7');
+  icon.setAttribute('y', '6');
+  icon.setAttribute('width', '18');
+  icon.setAttribute('height', '18');
+  pin.append(shape, icon);
+  return pin;
+}
+
 function buildMarkerContent(options: {
   name: string;
   category: TravelPlaceCategory;
   imageUrl?: string | null;
   mode?: PlaceMarkerMode;
+  offset?: [number, number];
   active: boolean;
   multi: boolean;
   draft?: boolean;
@@ -173,20 +213,7 @@ function buildMarkerContent(options: {
   card.className = classes;
 
   if (showCategory) {
-    const namespace = 'http://www.w3.org/2000/svg';
-    const icon = document.createElementNS(namespace, 'svg');
-    icon.setAttribute('class', 'travel-marker__icon');
-    icon.setAttribute('viewBox', '0 0 24 24');
-    icon.setAttribute('fill', 'none');
-    icon.setAttribute('stroke', 'currentColor');
-    icon.setAttribute('stroke-width', '2');
-    icon.setAttribute('stroke-linecap', 'round');
-    icon.setAttribute('stroke-linejoin', 'round');
-    icon.setAttribute('aria-hidden', 'true');
-    const symbol = document.createElementNS(namespace, 'use');
-    symbol.setAttribute('href', `/maps/place-category-icons.svg#${options.category}`);
-    icon.append(symbol);
-    card.append(icon);
+    card.append(buildCategoryPin(options.category, options.offset ?? [0, 0]));
   } else {
     const image = document.createElement('span');
     image.className = 'travel-marker__image';
@@ -427,10 +454,12 @@ export function TravelMapBoard({
 
     places.forEach((place) => {
       const existingMarker = markersRef.current.get(place.id);
+      const offset = markerOffsets.get(place.id) ?? [0, 0];
       const element = buildMarkerContent({
         name: place.name,
         category: place.category,
         mode: markerMode,
+        offset,
         imageUrl: place.coverImageUrl || place.photoUrls[0] || null,
         active: selectedPlaceId === place.id,
         multi: selectedPlaceIds.includes(place.id),
@@ -496,7 +525,7 @@ export function TravelMapBoard({
       const marker = new Marker({
         element,
         anchor: 'bottom',
-        offset: markerOffsets.get(place.id) ?? [0, 0],
+        offset,
       })
         .setLngLat([place.longitude, place.latitude])
         .addTo(map);

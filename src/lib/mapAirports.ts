@@ -4,6 +4,7 @@ import {
   type Map as MapLibreMap,
   type MapMouseEvent,
 } from 'maplibre-gl';
+import { MAP_PIN_HEIGHT, MAP_PIN_SHAPE, MAP_PIN_WIDTH } from './mapPin';
 
 type AirportGroup = 'scheduled' | 'other';
 type AirportRow = [longitude: number, latitude: number, name: string, iata: string, icao: string];
@@ -17,6 +18,8 @@ const CLUSTERS = `${SOURCE_PREFIX}-clusters`;
 const CLUSTER_COUNT = `${CLUSTERS}-count`;
 const GROUPS = ['scheduled', 'other'] as const;
 const dataCache: Partial<Record<AirportGroup, Promise<AirportCollection>>> = {};
+// Lucide Plane icon. License is included in public/maps/place-category-icons.svg.
+const PLANE_SHAPE = 'M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z';
 
 function loadAirports(group: AirportGroup): Promise<AirportCollection> {
   return dataCache[group] ??= fetch(`/maps/airports-${group}.json`)
@@ -40,9 +43,37 @@ function sourceId(group: AirportGroup) {
   return `${SOURCE_PREFIX}-${group}`;
 }
 
+function addAirportPin(map: MapLibreMap, name: string, color: string) {
+  if (map.hasImage(name)) return;
+
+  const pixelRatio = 2;
+  const canvas = document.createElement('canvas');
+  canvas.width = MAP_PIN_WIDTH * pixelRatio;
+  canvas.height = MAP_PIN_HEIGHT * pixelRatio;
+  const context = canvas.getContext('2d');
+  if (!context) return;
+
+  context.scale(pixelRatio, pixelRatio);
+  context.lineWidth = 2;
+  context.lineJoin = 'round';
+  context.lineCap = 'round';
+  context.fillStyle = color;
+  context.strokeStyle = '#ffffff';
+  const pin = new Path2D(MAP_PIN_SHAPE);
+  context.fill(pin);
+  context.stroke(pin);
+  context.translate(7, 6);
+  context.scale(.75, .75);
+  context.stroke(new Path2D(PLANE_SHAPE));
+
+  map.addImage(name, context.getImageData(0, 0, canvas.width, canvas.height), { pixelRatio });
+}
+
 function addAirportLayers(map: MapLibreMap, group: AirportGroup) {
   const id = sourceId(group);
   const scheduled = group === 'scheduled';
+  const pin = `${id}-pin`;
+  addAirportPin(map, pin, scheduled ? '#17598e' : '#557081');
   const font = map.getSource('openmaptiles') ? 'Noto Sans Regular' : 'noto_sans_regular';
   map.addSource(id, {
     type: 'geojson',
@@ -74,14 +105,15 @@ function addAirportLayers(map: MapLibreMap, group: AirportGroup) {
     });
   }
   map.addLayer({
-    id: `${id}-point`, type: 'circle', source: id,
+    id: `${id}-point`, type: 'symbol', source: id,
     minzoom: scheduled ? 0 : OTHER_MIN_ZOOM,
     filter: ['!', ['has', 'point_count']],
-    paint: {
-      'circle-color': scheduled ? '#17598e' : '#557081',
-      'circle-radius': scheduled ? 5 : 3.5,
-      'circle-stroke-color': '#ffffff',
-      'circle-stroke-width': 1.5,
+    layout: {
+      'icon-image': pin,
+      'icon-anchor': 'bottom',
+      'icon-size': scheduled ? .87 : .64,
+      'icon-allow-overlap': scheduled,
+      'icon-padding': 1,
     },
   });
   map.addLayer({
@@ -188,7 +220,17 @@ export function createAirportOverlay(map: MapLibreMap, onError: () => void) {
         code.textContent = codes.join(' · ');
         content.append(code);
       }
-      popup = new Popup({ offset: 9, closeOnClick: false, className: 'travel-airport-popup' })
+      const topOffset = -(airport.source === sourceId('scheduled') ? 39 : 29);
+      popup = new Popup({
+        offset: {
+          center: [0, 0],
+          bottom: [0, topOffset], 'bottom-left': [0, topOffset], 'bottom-right': [0, topOffset],
+          top: [0, 4], 'top-left': [0, 4], 'top-right': [0, 4],
+          left: [16, -14], right: [-16, -14],
+        },
+        closeOnClick: false,
+        className: 'travel-airport-popup',
+      })
         .setLngLat(coordinates).setDOMContent(content).addTo(map);
       popup.once('close', () => { popup = undefined; });
       return true;

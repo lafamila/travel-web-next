@@ -86,7 +86,14 @@ body {
 .travel-marker-shell:focus-visible .travel-marker__label { opacity: 1; translate: 0 -4px; }
 .travel-marker--active { box-shadow: 0 0 0 2px #2d7160, 0 3px 10px #14283255; }
 .travel-marker--draft { background: #246456; }
-.travel-marker--category { background: var(--marker-category, #4e5e68); color: #fff; }
+.travel-marker--category,
+.travel-marker--category:hover { height: 42px; border: 0; transform: none; background: transparent; box-shadow: none; }
+.travel-marker__pin { width: 32px; height: 42px; overflow: visible; pointer-events: none; }
+.travel-marker__shape { fill: var(--marker-category, #4e5e68); stroke: #fff; stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 2px 3px #14283260); }
+.travel-marker--category:hover .travel-marker__shape { filter: brightness(1.12) drop-shadow(0 2px 3px #14283280); }
+.travel-marker--category:is(.travel-marker--active, .travel-marker--multi) .travel-marker__shape { stroke: #a5f1de; stroke-width: 2.5; }
+.travel-marker__leader { stroke: #314752; stroke-width: 1.3; }
+.travel-marker__location { fill: #314752; stroke: #fff; stroke-width: 1; }
 .travel-marker--food { --marker-category: #a43c37; }
 .travel-marker--coffee { --marker-category: #79522f; }
 .travel-marker--bar { --marker-category: #8f3f72; }
@@ -95,7 +102,7 @@ body {
 .travel-marker--shopping { --marker-category: #9a5719; }
 .travel-marker--stay { --marker-category: #2a6397; }
 .travel-marker--other { --marker-category: #4e5e68; }
-.travel-marker__icon { width: 18px; height: 18px; pointer-events: none; }
+.travel-marker__icon { fill: none; stroke: #fff; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .travel-airport-popup .maplibregl-popup-content { padding: 9px 29px 9px 11px; border-radius: var(--travel-radius); background: var(--travel-panel); color: var(--travel-text); box-shadow: 0 3px 12px #1b344854; }
 .travel-airport-popup .maplibregl-popup-tip { border-top-color: var(--travel-panel); }
 .travel-airport-popup.maplibregl-popup-anchor-top .maplibregl-popup-tip,
