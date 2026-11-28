@@ -12,6 +12,7 @@ import maplibregl, {
   type Map as MapLibreMap,
 } from 'maplibre-gl';
 import type { TravelPlaceInterface } from '@/lib/types';
+import { localizeAreaLabels, setKoreanAreaLabels } from '@/lib/mapAreaLabels';
 
 interface FloatingPanelAnchor {
   latitude: number;
@@ -224,7 +225,10 @@ export function TravelMapBoard({
 
   useEffect(() => {
     boundariesRef.current = boundaries;
-    if (mapRef.current) showBoundaries(mapRef.current, boundaries);
+    if (mapRef.current) {
+      showBoundaries(mapRef.current, boundaries);
+      setKoreanAreaLabels(mapRef.current, boundaries);
+    }
   }, [boundaries]);
 
   useEffect(() => {
@@ -282,7 +286,9 @@ export function TravelMapBoard({
     resizeObserver.observe(containerRef.current);
 
     map.on('style.load', () => {
+      localizeAreaLabels(map);
       showBoundaries(map, boundariesRef.current);
+      setKoreanAreaLabels(map, boundariesRef.current);
       showDiscoveryPlaces(map, discoveryEnabledRef.current);
     });
     let locationTimer: number | undefined;
