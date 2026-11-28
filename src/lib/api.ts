@@ -1,6 +1,7 @@
 import { TRAVEL_API_BASE_URL } from "./constants";
 import type {
   TravelMapLinkResolutionInterface,
+  TravelDiscoveredPlace,
   TravelAccountInterface,
   TravelCourseExportRequestInterface,
   TravelCourseExportResponseInterface,
@@ -234,6 +235,15 @@ export const deleteTravelPlace = (id: string) => fetchVoid(`/places/${id}`, { me
 export const restoreTravelPlace = (id: string) => fetchJson<TravelPlaceInterface>(`/places/${id}/restore`, { method: "POST" }, "장소를 복원하지 못했습니다.");
 export const createTravelReview = (id: string, data: TravelReviewRequestInterface) => fetchJson<TravelReviewInterface>(`/places/${id}/reviews`, { method: "POST", body: JSON.stringify(data) }, "후기를 저장하지 못했습니다.");
 export const resolveTravelMapLink = (url: string) => fetchJson<TravelMapLinkResolutionInterface>("/places/resolve-map-link", { method: "POST", body: JSON.stringify({ url }) }, "지도 링크를 처리하지 못했습니다.");
+
+export function discoverTravelPlaces(query: string, origin?: { latitude: number; longitude: number }) {
+  const params = new URLSearchParams({ q: query });
+  if (origin) {
+    params.set("lat", String(origin.latitude));
+    params.set("lng", String(origin.longitude));
+  }
+  return fetchJson<TravelDiscoveredPlace[]>(`/places/discover?${params}`, undefined, "지도에서 장소를 찾지 못했습니다.");
+}
 
 export async function uploadTravelFiles(files: File[], folder: string): Promise<TravelUploadedFileInterface[]> {
   const body = new FormData();

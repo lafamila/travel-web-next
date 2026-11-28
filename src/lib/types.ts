@@ -214,6 +214,15 @@ export interface TravelCourseImportPayloadInterface {
 
 export type TravelMapProvider = "google" | "kakao" | "naver";
 
+export interface TravelDiscoveredPlace {
+  id: string;
+  name: string;
+  address?: string | null;
+  latitude: number;
+  longitude: number;
+  primaryType?: string | null;
+}
+
 export interface TravelMapLinkResolutionInterface {
   provider: TravelMapProvider;
   resolvedUrl: string;

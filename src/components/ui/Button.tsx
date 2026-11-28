@@ -20,18 +20,18 @@ export function Button({
   type = 'button',
   className,
 }: ButtonProps) {
-  const baseStyles = 'rounded font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
+  const baseStyles = 'inline-flex items-center justify-center gap-1.5 rounded-md border font-semibold transition-colors disabled:opacity-50 disabled:cursor-not-allowed';
 
   const variantStyles = {
-    primary: 'bg-gray-900 text-white hover:bg-gray-800',
-    secondary: 'bg-gray-200 text-gray-900 hover:bg-gray-300',
-    ghost: 'bg-transparent text-gray-700 hover:bg-gray-100',
+    primary: 'border-transparent bg-[#64d9bc] text-[#10251f] hover:bg-[#8ae8d0]',
+    secondary: 'border-white/15 bg-white/5 text-[#edf4f4] hover:bg-white/10',
+    ghost: 'border-transparent bg-transparent text-[#becbd1] hover:bg-white/10',
   };
 
   const sizeStyles = {
-    sm: 'px-3 py-1.5 text-sm',
-    md: 'px-4 py-2 text-base',
-    lg: 'px-6 py-3 text-lg',
+    sm: 'min-h-7 px-2 text-xs',
+    md: 'min-h-8 px-2.5 text-sm',
+    lg: 'min-h-9 px-3 text-sm',
   };
 
   return (

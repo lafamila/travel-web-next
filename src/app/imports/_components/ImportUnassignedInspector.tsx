@@ -98,7 +98,7 @@ export function ImportUnassignedInspector({ selectedAssets, clusters, places, bu
 
   return (
     <aside className="import-inspector import-unassigned-inspector">
-      <div className="import-panel-heading"><div><span className="import-eyebrow">미배정 사진</span><h2>미배정 사진 배정</h2></div><span className="import-cluster-id">{selectedCount}장 선택</span></div>
+      <div className="import-panel-heading"><h2>미배정 사진 배정</h2><span className="import-cluster-id">{selectedCount}장 선택</span></div>
       <div className="import-inspector-scroll">
         <section className="import-assignment-section">
           <div className="import-section-title"><Link2 size={14} /> 기존 장소 초안</div>

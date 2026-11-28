@@ -6,6 +6,9 @@ import maplibregl, {
   Marker,
   NavigationControl,
   type LngLatLike,
+  type ExpressionSpecification,
+  type FilterSpecification,
+  type MapMouseEvent,
   type Map as MapLibreMap,
 } from 'maplibre-gl';
 import type { TravelPlaceInterface } from '@/lib/types';
@@ -31,12 +34,70 @@ interface TravelMapBoardProps {
   onMarkerClick: (placeId: string) => void;
   onMarkerLongPress: (placeId: string) => void;
   onMapPick: (coords: FloatingPanelAnchor) => void;
+  onPoiPick?: (place: FloatingPanelAnchor & { name: string; primaryType?: string }) => void;
+  picking: boolean;
+  boundaries: boolean;
+  alternative: boolean;
+  focusZoom?: number;
   onBoundsChange?: (bounds: MapBounds) => void;
-  onRefresh?: () => void;
 }
 
-const OPEN_FREE_MAP_STYLE = 'https://tiles.openfreemap.org/styles/liberty';
-const MARKER_SIZE = 42;
+const MAP_STYLES = {
+  standard: 'https://tiles.openfreemap.org/styles/positron',
+  alternative: 'https://tiles.versatiles.org/assets/styles/colorful/style.json',
+};
+const ADMIN_SOURCE = 'travel-administrative';
+const DISCOVERY_POIS = 'travel-discovery-pois';
+const MARKER_SIZE = 32;
+const ADMIN_LEVEL: ExpressionSpecification = ['to-number', ['get', 'admin_level'], 99];
+const ADMIN_BANDS = [
+  { id: 'regional', min: 3, max: 4, zoom: 4, width: 1.6, color: '#317b70' },
+  { id: 'local', min: 5, max: 6, zoom: 7, width: 1.4, color: '#437c89' },
+  { id: 'district', min: 7, max: 8, zoom: 10, width: 1.15, color: '#527481' },
+];
+
+function showBoundaries(map: MapLibreMap, enabled: boolean) {
+  const style = map.getStyle();
+  if (!style?.layers.length) return;
+  const boundary = style.layers.find((layer) => layer.type === 'line' && layer['source-layer'] === 'boundary');
+  const source = boundary?.type === 'line' ? boundary.source : ADMIN_SOURCE;
+  if (!map.getSource(source)) {
+    if (!enabled) return;
+    map.addSource(source, { type: 'vector', url: 'https://tiles.openfreemap.org/backup_planet' });
+  }
+  if (map.getLayer('boundary_3')) map.setLayoutProperty('boundary_3', 'visibility', 'none');
+  const labels = style.layers.find((layer) => layer.type === 'symbol')?.id;
+  for (const band of ADMIN_BANDS) {
+    const id = `travel-boundaries-${band.id}`;
+    if (!map.getLayer(id)) {
+      map.addLayer({
+        id, type: 'line', source, 'source-layer': 'boundary', minzoom: band.zoom,
+        filter: ['all', ['>=', ADMIN_LEVEL, band.min], ['<=', ADMIN_LEVEL, band.max],
+          ['!=', ['get', 'maritime'], 1], ['!=', ['get', 'disputed'], 1], ['!', ['has', 'claimed_by']]] as FilterSpecification,
+        paint: { 'line-color': band.color, 'line-width': band.width, 'line-opacity': .9, 'line-dasharray': [4, 2] },
+      }, labels);
+    }
+    map.setLayoutProperty(id, 'visibility', enabled ? 'visible' : 'none');
+  }
+}
+
+function showDiscoveryPlaces(map: MapLibreMap, enabled: boolean) {
+  if (!map.getSource('openmaptiles')) return;
+  if (enabled && !map.getLayer(DISCOVERY_POIS)) {
+    map.addLayer({
+      id: DISCOVERY_POIS, type: 'symbol', source: 'openmaptiles', 'source-layer': 'poi', minzoom: 14,
+      filter: ['all', ['has', 'name'], ['<=', ['to-number', ['get', 'rank'], 99], 14]],
+      layout: {
+        'text-field': ['coalesce', ['get', 'name:ko'], ['get', 'name']],
+        'text-font': ['Noto Sans Regular'],
+        'text-size': 11,
+        'text-max-width': 9,
+      },
+      paint: { 'text-color': '#275e53', 'text-halo-color': '#ffffff', 'text-halo-width': 1.25 },
+    });
+  }
+  if (map.getLayer(DISCOVERY_POIS)) map.setLayoutProperty(DISCOVERY_POIS, 'visibility', enabled ? 'visible' : 'none');
+}
 
 function buildMarkerOffsets(places: TravelPlaceInterface[]) {
   const coordinateGroups = new Map<string, TravelPlaceInterface[]>();
@@ -80,10 +141,15 @@ function buildMarkerContent(options: {
   multi: boolean;
   draft?: boolean;
 }) {
-  const root = document.createElement('div');
+  const root = document.createElement(options.draft ? 'div' : 'button');
   root.className = 'travel-marker-shell';
+  root.setAttribute('aria-label', options.name);
+  if (root instanceof HTMLButtonElement) {
+    root.type = 'button';
+    root.setAttribute('aria-pressed', String(options.active || options.multi));
+  }
 
-  const card = document.createElement('div');
+  const card = document.createElement('span');
   const classes = [
     'travel-marker',
     `travel-marker--${options.category}`,
@@ -119,8 +185,12 @@ export function TravelMapBoard({
   onMarkerClick,
   onMarkerLongPress,
   onMapPick,
+  onPoiPick,
+  picking,
+  boundaries,
+  alternative,
+  focusZoom,
   onBoundsChange,
-  onRefresh,
 }: TravelMapBoardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const initialCenterRef = useRef(center);
@@ -128,18 +198,45 @@ export function TravelMapBoard({
   const markersRef = useRef<Map<string, Marker>>(new Map());
   const draftMarkerRef = useRef<Marker | null>(null);
   const onMapPickRef = useRef(onMapPick);
+  const onPoiPickRef = useRef(onPoiPick);
+  const discoveryEnabled = Boolean(onPoiPick);
+  const discoveryEnabledRef = useRef(discoveryEnabled);
   const onMarkerClickRef = useRef(onMarkerClick);
   const onMarkerLongPressRef = useRef(onMarkerLongPress);
   const onBoundsChangeRef = useRef(onBoundsChange);
+  const pickingRef = useRef(picking);
+  const boundariesRef = useRef(boundaries);
+  const styleRef = useRef(alternative);
   const geolocationTriggeredRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
 
   useEffect(() => {
     onMapPickRef.current = onMapPick;
+    onPoiPickRef.current = onPoiPick;
     onMarkerClickRef.current = onMarkerClick;
     onMarkerLongPressRef.current = onMarkerLongPress;
     onBoundsChangeRef.current = onBoundsChange;
-  }, [onMapPick, onMarkerClick, onMarkerLongPress, onBoundsChange]);
+  }, [onMapPick, onPoiPick, onMarkerClick, onMarkerLongPress, onBoundsChange]);
+
+  useEffect(() => {
+    pickingRef.current = picking;
+  }, [picking]);
+
+  useEffect(() => {
+    boundariesRef.current = boundaries;
+    if (mapRef.current) showBoundaries(mapRef.current, boundaries);
+  }, [boundaries]);
+
+  useEffect(() => {
+    discoveryEnabledRef.current = discoveryEnabled;
+    if (mapRef.current) showDiscoveryPlaces(mapRef.current, discoveryEnabled);
+  }, [discoveryEnabled]);
+
+  useEffect(() => {
+    if (styleRef.current === alternative) return;
+    styleRef.current = alternative;
+    mapRef.current?.setStyle(alternative ? MAP_STYLES.alternative : MAP_STYLES.standard, { diff: false });
+  }, [alternative]);
 
   useEffect(() => {
     const markers = markersRef.current;
@@ -149,13 +246,17 @@ export function TravelMapBoard({
 
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: OPEN_FREE_MAP_STYLE,
+      style: styleRef.current ? MAP_STYLES.alternative : MAP_STYLES.standard,
       center: [
         initialCenterRef.current.longitude,
         initialCenterRef.current.latitude,
       ],
       zoom: 13,
       pitch: 0,
+      // MapLibre still clamps to the WebGL drawing buffer limit on smaller GPUs.
+      maxCanvasSize: [8192, 8192],
+      renderWorldCopies: true,
+      attributionControl: { compact: true },
     });
     map.addControl(new NavigationControl(), 'bottom-right');
     const geolocateControl = new GeolocateControl({
@@ -180,6 +281,11 @@ export function TravelMapBoard({
     });
     resizeObserver.observe(containerRef.current);
 
+    map.on('style.load', () => {
+      showBoundaries(map, boundariesRef.current);
+      showDiscoveryPlaces(map, discoveryEnabledRef.current);
+    });
+    let locationTimer: number | undefined;
     map.on('load', () => {
       setMapReady(true);
       // Emit initial bounds
@@ -192,14 +298,28 @@ export function TravelMapBoard({
       });
       if (!geolocationTriggeredRef.current) {
         geolocationTriggeredRef.current = true;
-        window.setTimeout(() => geolocateControl.trigger(), 0);
+        locationTimer = window.setTimeout(() => geolocateControl.trigger(), 0);
       }
     });
-    map.on('click', (event) => {
-      onMapPickRef.current({
-        latitude: event.lngLat.lat,
-        longitude: event.lngLat.lng,
-      });
+    map.on('click', (event: MapMouseEvent) => {
+      if (pickingRef.current) {
+        const point = event.lngLat.wrap();
+        onMapPickRef.current({ latitude: point.lat, longitude: point.lng });
+      } else if (onPoiPickRef.current) {
+        const poiLayers = map.getStyle()?.layers.filter((layer) =>
+          layer.type === 'symbol' && ['poi', 'pois'].includes(layer['source-layer'] ?? ''),
+        ).map((layer) => layer.id) ?? [];
+        if (!poiLayers.length) return;
+        const poi = map.queryRenderedFeatures(event.point, { layers: poiLayers }).find((feature) =>
+          feature.geometry.type === 'Point' && typeof feature.properties.name === 'string',
+        );
+        if (poi?.geometry.type !== 'Point') return;
+        const [longitude, latitude] = poi.geometry.coordinates;
+        onPoiPickRef.current({
+          longitude, latitude, name: poi.properties.name,
+          primaryType: poi.properties.subclass || poi.properties.kind || poi.properties.class,
+        });
+      }
     });
     map.on('moveend', () => {
       const b = map.getBounds();
@@ -212,6 +332,7 @@ export function TravelMapBoard({
     });
 
     return () => {
+      window.clearTimeout(locationTimer);
       resizeObserver.disconnect();
       if (resizeFrame !== null) {
         window.cancelAnimationFrame(resizeFrame);
@@ -231,8 +352,9 @@ export function TravelMapBoard({
     mapRef.current.easeTo({
       center: [center.longitude, center.latitude] as LngLatLike,
       duration: 700,
+      zoom: focusZoom === undefined ? undefined : Math.max(mapRef.current.getZoom(), focusZoom),
     });
-  }, [center.latitude, center.longitude]);
+  }, [center.latitude, center.longitude, focusZoom]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -295,6 +417,7 @@ export function TravelMapBoard({
       element.addEventListener('mouseleave', lowerMarker);
       element.addEventListener('touchstart', startHold, { passive: true });
       element.addEventListener('touchend', stopHold);
+      element.addEventListener('touchcancel', stopHold);
       element.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         stopHold();
@@ -344,7 +467,7 @@ export function TravelMapBoard({
     }
 
     const element = buildMarkerContent({
-      name: 'NEW SPOT',
+      name: '새 장소',
       category: 'other',
       active: false,
       multi: false,
@@ -364,20 +487,5 @@ export function TravelMapBoard({
       .addTo(map);
   }, [draftPosition, mapReady]);
 
-  return (
-    <div className="relative h-full w-full overflow-visible rounded-[1.25rem]">
-      <div className="absolute inset-0 overflow-hidden rounded-[1.25rem] border border-white/10 bg-[#08111f] shadow-[0_26px_64px_rgba(0,0,0,0.34)]">
-        <div ref={containerRef} className="travel-map h-full w-full" />
-        {onRefresh && (
-          <button
-            type="button"
-            onClick={onRefresh}
-            className="absolute right-2.5 top-2.5 z-10 rounded-lg border border-white/15 bg-slate-950/80 px-2.5 py-1.5 text-xs font-medium text-white/70 backdrop-blur transition-all hover:border-white/30 hover:text-white"
-          >
-            ↻ 이 지역 검색
-          </button>
-        )}
-      </div>
-    </div>
-  );
+  return <div ref={containerRef} className={`travel-map${picking ? ' travel-map-picking' : ''}`} />;
 }

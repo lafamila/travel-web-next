@@ -7,6 +7,7 @@ import { AccessRequest } from "@/app/_components/AccessRequest";
 import { useAuth } from "@/contexts/AuthContext";
 import { ImportAccessRequest } from "./_components/ImportAccessRequest";
 import { ImportWorkspace } from "./_components/ImportWorkspace";
+import "./imports-refresh.css";
 
 export default function ImportsPage() {
   const { user, isAuthenticated, isLoading } = useAuth();

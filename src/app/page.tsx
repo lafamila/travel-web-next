@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
+import { LoaderCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { AccessRequest } from "./_components/AccessRequest";
 import { AppHeader } from "./_components/AppHeader";
@@ -17,12 +18,12 @@ export default function Home() {
   const [placeOwnerFilter, setPlaceOwnerFilter] = useState<TravelAccountInterface | null>(null);
 
   useEffect(() => { if (!isLoading && !isAuthenticated) router.replace("/login"); }, [isAuthenticated, isLoading, router]);
-  if (isLoading) return <div className="grid min-h-screen place-items-center bg-[#050b14] text-sm text-white/50">여행 지도를 준비하는 중...</div>;
+  if (isLoading) return <div className="grid min-h-dvh place-items-center" role="status" aria-label="불러오는 중"><LoaderCircle size={24} className="animate-spin travel-accent" /></div>;
   if (!user) return null;
   if (user.permission === "visitor") return <AccessRequest />;
 
   return (
-    <div className="min-h-screen bg-[#050b14]">
+    <div className="travel-home">
       <AppHeader active="map" user={user} onFriendsClick={() => setFriendsOpen(true)} />
       <TravelPlanner
         key={`${dataVersion}:${placeOwnerFilter?.accountId ?? "all"}`}

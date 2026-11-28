@@ -100,7 +100,7 @@ export function DeletedPlacesModal({
 
   return (
     <div
-      className="fixed inset-0 z-[140] grid place-items-center bg-black/70 p-3 backdrop-blur-sm sm:p-6"
+      className="fixed inset-0 z-[140] grid place-items-center bg-black/65 p-3 backdrop-blur-sm sm:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="deleted-places-title"
@@ -108,17 +108,16 @@ export function DeletedPlacesModal({
         if (event.target === event.currentTarget && !restoringId) onClose();
       }}
     >
-      <section className="flex max-h-[min(82dvh,680px)] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-white/12 bg-[#08111f] shadow-[0_28px_90px_rgba(0,0,0,.62)]">
-        <header className="flex items-center justify-between gap-3 border-b border-white/10 px-4 py-3.5 sm:px-5">
+      <section className="flex max-h-[min(82dvh,680px)] w-full max-w-lg flex-col overflow-hidden rounded-lg border border-[#2a3944] bg-[#111a22] shadow-[0_28px_90px_rgba(0,0,0,.55)]">
+        <header className="flex h-14 items-center justify-between gap-3 border-b border-[#2a3944] px-4">
           <div className="min-w-0">
             <h2 id="deleted-places-title" className="flex items-center gap-2 text-base font-semibold text-white">
               <Trash2 size={17} aria-hidden="true" /> 삭제된 장소
             </h2>
-            <p className="mt-1 text-xs text-white/45">삭제된 장소를 원래 지도에 다시 복원할 수 있습니다.</p>
           </div>
           <button
             type="button"
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-lg border border-white/12 text-white/60 transition hover:border-white/30 hover:text-white disabled:opacity-40"
+            className="grid h-8 w-8 shrink-0 place-items-center rounded-md border border-[#344550] text-slate-400 transition hover:border-[#526875] hover:text-white disabled:opacity-40"
             onClick={onClose}
             disabled={Boolean(restoringId)}
             aria-label="삭제된 장소 닫기"
@@ -129,7 +128,7 @@ export function DeletedPlacesModal({
 
         <div className="min-h-[180px] overflow-y-auto p-3 sm:p-4">
           {error ? (
-            <div className="mb-3 rounded-xl border border-rose-400/25 bg-rose-400/10 px-3 py-2.5 text-sm text-rose-100">
+            <div className="mb-3 rounded-md border border-rose-400/25 bg-rose-400/10 px-3 py-2.5 text-sm text-rose-100">
               <p>{error}</p>
               {!restoringId ? (
                 <button type="button" className="mt-2 text-xs font-semibold text-rose-100 underline underline-offset-4" onClick={() => void loadDeletedPlaces()}>
@@ -140,22 +139,22 @@ export function DeletedPlacesModal({
           ) : null}
 
           {isLoading ? (
-            <div className="grid min-h-[150px] place-items-center text-sm text-white/50">
+            <div className="grid min-h-[150px] place-items-center text-sm text-slate-400">
               <span className="inline-flex items-center gap-2"><LoaderCircle size={16} className="animate-spin" /> 불러오는 중...</span>
             </div>
           ) : places.length ? (
             <ul className="space-y-2">
               {places.map((place) => (
-                <li key={place.id} className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.035] px-3 py-3">
+                <li key={place.id} className="flex items-center gap-3 rounded-md border border-[#2a3944] bg-[#17232d] px-3 py-2.5">
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-sm font-medium text-white">{place.name}</p>
-                    <time dateTime={place.deletedAt ?? undefined} className="mt-1 block text-xs text-white/40">
+                    <time dateTime={place.deletedAt ?? undefined} className="mt-1 block text-xs text-slate-500">
                       {formatDeletedAt(place.deletedAt)}
                     </time>
                   </div>
                   <button
                     type="button"
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-cyan-200/20 bg-cyan-200/8 px-2.5 text-xs font-semibold text-cyan-100 transition hover:border-cyan-200/40 hover:bg-cyan-200/12 disabled:opacity-45"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-[#62d6bd]/25 bg-[#62d6bd]/10 px-2.5 text-xs font-semibold text-[#b8f3e6] transition hover:border-[#62d6bd]/45 hover:bg-[#62d6bd]/15 disabled:opacity-45"
                     onClick={() => void handleRestore(place.id)}
                     disabled={Boolean(restoringId)}
                   >
@@ -166,7 +165,7 @@ export function DeletedPlacesModal({
               ))}
             </ul>
           ) : !error ? (
-            <div className="grid min-h-[150px] place-items-center rounded-xl border border-dashed border-white/10 text-center text-sm text-white/40">
+            <div className="grid min-h-[150px] place-items-center rounded-md border border-dashed border-[#344550] text-center text-sm text-slate-500">
               삭제된 장소가 없습니다.
             </div>
           ) : null}

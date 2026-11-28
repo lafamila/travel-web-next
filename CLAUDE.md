@@ -43,13 +43,14 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 
 ## Project Direction
 
-- 기존 `ted-yee-beer-house-web-next/src/app/travel` 디자인과 UX를 우선 보존한다.
+- 지도 높이는 작업 화면의 높이로 제한하고, 저장 장소는 페이지당 8개를 표시한다.
+- 새 장소 검색은 `GET /api/places/discover`로 검색 제출 시 호출한다. 결과 또는 지도 위 장소명을 선택하면 등록 양식을 채운다.
 - API 호출은 `travel-api-fastapi` 를 직접 대상으로 한다. beer-house API를 거치지 않는다.
 - session은 `travel-api-fastapi` 의 HttpOnly cookie 기반 endpoint를 사용한다.
 - 장소는 공개/비공개를 선택할 수 있고 기본값은 공개다.
 - 친구 관계가 성립된 사용자는 공개 장소를 볼 수 있고 방문 후기를 남길 수 있다.
 - 친구는 공개 장소의 원본 데이터를 수정할 수 없다.
-- 코스는 계정별 개인 데이터이며 친구 공유 대상이 아니다.
+- 코스는 계정별 개인 데이터이며, UI와 초기 조회는 서비스 구체화 전까지 숨긴다.
 - `/imports`는 `admin`/`superadmin` 전용 운영 화면이다. `user`는 admin 권한 신청 상태와 승인 후 세션 강제 갱신 UI만 본다.
 - import 배치의 표시 날짜/제목은 반드시 `oldestCapturedAt`에서 계산하며 `createdAt`을 fallback으로 사용하지 않는다.
 - 개발 source는 서버 allowlist root의 로컬 디렉터리, 운영 source는 multi-file/ZIP 업로드다.
@@ -61,7 +62,7 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 - React 19
 - Tailwind CSS v4
 - TypeScript
-- maplibre-gl + OpenFreeMap
+- maplibre-gl + OpenFreeMap, 대체 지도 VersaTiles
 - lucide-react
 
 ## Structure

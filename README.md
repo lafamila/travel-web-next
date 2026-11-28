@@ -1,13 +1,15 @@
 # travel-web-next
 
-`travel-api-fastapi`의 HttpOnly session을 사용하는 독립 Travel 지도 프론트엔드입니다. 내 장소와 개인 코스를 관리하고, 친구 관계가 성립된 사용자의 공개 장소를 보거나 방문 후기를 남길 수 있습니다.
+`travel-api-fastapi`의 HttpOnly session을 사용하는 독립 Travel 지도 프론트엔드입니다. 내 장소를 관리하고, 친구의 공개 장소를 보거나 방문 후기를 남길 수 있습니다.
 
 ## 주요 기능
 
 - OIDC hosted login 시작, session 복원, logout
 - `visitor` 사용 신청 및 승인 안내
 - 장소 지도/목록/상세, 이미지 업로드, 공개·비공개 설정
-- 개인 코스 export/import/조회/삭제
+- 저장 장소 검색 및 페이지당 8개 목록, 지도에서 이름·주소 검색 후 장소 등록
+- 전 세계 벡터 지도 전환과 줌 단계별 행정 경계
+- 개인 코스 export/import/조회/삭제 구현 보존. 현재 UI에는 표시하지 않음
 - 사용자 검색, 친구 요청, 수락·거절, 요청 현황, 친구 삭제
 - 친구 공개 장소 표시 및 후기 작성
 - 장소 소유자 또는 `superadmin`에게만 원본 수정·삭제 UI 제공
@@ -47,14 +49,14 @@ npm run build
 | `TZ` | `Asia/Seoul` | `Asia/Seoul` | container timezone |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8010/api` | `/api` | browser가 호출할 travel API root |
 
-MapLibre + OpenFreeMap을 사용하므로 브라우저 지도 API key는 필요하지 않습니다. `NEXT_PUBLIC_*` 값은 빌드 결과에 포함되는 공개 설정이며 secret을 넣으면 안 됩니다.
+MapLibre로 OpenFreeMap Positron과 대체 지도인 VersaTiles를 렌더링합니다. 행정 경계는 OpenFreeMap 타일을 사용하며 제공하는 경계 단계는 지역에 따라 다릅니다. 브라우저 지도 API key는 필요하지 않습니다. `NEXT_PUBLIC_*` 값은 빌드 결과에 포함되는 공개 설정이며 secret을 넣으면 안 됩니다.
 
 ## API contract
 
 Frontend가 사용하는 travel API 경로:
 
 - Session: `/session/oidc/start`, `/session/me`, `/session/logout`, `/session/service-application`
-- Places: `/places`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
+- Places: `/places`, `/places/discover`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
 - Courses: `/courses`, `/courses/:id`, `/courses/export`, `/courses/import`
 - Friends: `/friends/search`, `/friends`, `/friends/requests`, `/friends/requests/incoming`, `/friends/requests/outgoing`, `/friends/requests/:id/accept`, `/friends/requests/:id/reject`, `/friends/:accountId`
 - Imports: `/imports`, `/imports/:id`, `/imports/:id/files`, `/imports/:id/process`, asset/cluster PATCH, cluster merge/split, `/imports/:id/validate`, `/imports/:id/publish`, `/imports/:id/manifest`, asset preview

@@ -1,0 +1,517 @@
+.import-page-shell {
+  --import-bg: #111a22;
+  --import-panel: #17232d;
+  --import-panel-raised: #1b2933;
+  --import-line: #2a3944;
+  --import-line-strong: #3a4d59;
+  --import-text: #e4ecef;
+  --import-muted: #80919d;
+  --import-faint: #596b77;
+  --import-accent: #62d6bd;
+  --import-accent-soft: rgba(98, 214, 189, 0.1);
+  min-height: 100dvh;
+  background: var(--import-bg);
+  color: var(--import-text);
+  color-scheme: dark;
+}
+
+.import-page-shell .import-workspace,
+.import-page-shell .import-page-state {
+  background: var(--import-bg);
+}
+
+.import-page-shell .import-workspace {
+  grid-template-columns: 218px minmax(480px, 1fr) 318px;
+  grid-template-rows: minmax(0, 1fr) 52px;
+}
+
+.import-page-shell .import-batch-sidebar,
+.import-page-shell .import-map-panel,
+.import-page-shell .import-contact-panel,
+.import-page-shell .import-inspector,
+.import-page-shell .import-review-editor,
+.import-page-shell .import-action-bar {
+  background: var(--import-panel);
+  border-color: var(--import-line);
+}
+
+.import-page-shell .import-center-column {
+  background: var(--import-line);
+}
+
+.import-page-shell .import-sidebar-header {
+  height: 54px;
+  border-color: var(--import-line);
+  padding: 0 10px 0 13px;
+}
+
+.import-page-shell .import-sidebar-header h1 {
+  margin: 0;
+  color: var(--import-text);
+  font-size: 14px;
+}
+
+.import-page-shell .import-batch-list {
+  height: calc(100% - 54px);
+  padding: 6px;
+}
+
+.import-page-shell .import-batch-item {
+  border-radius: 6px;
+  padding: 9px;
+  color: var(--import-muted);
+}
+
+.import-page-shell .import-batch-item:hover {
+  background: var(--import-panel-raised);
+}
+
+.import-page-shell .import-batch-item.is-active {
+  border-color: rgba(98, 214, 189, 0.35);
+  background: var(--import-accent-soft);
+  box-shadow: inset 2px 0 var(--import-accent);
+}
+
+.import-page-shell .import-batch-item strong,
+.import-page-shell .import-panel-heading h2,
+.import-page-shell .import-main-empty h2 {
+  color: var(--import-text);
+}
+
+.import-page-shell .import-batch-item p,
+.import-page-shell .import-action-summary span,
+.import-page-shell .import-panel-heading h2 small {
+  color: var(--import-faint);
+}
+
+.import-page-shell .import-progress {
+  background: var(--import-line);
+}
+
+.import-page-shell .import-progress i {
+  background: var(--import-accent);
+}
+
+.import-page-shell .import-icon-button {
+  width: 30px;
+  height: 30px;
+  border-color: var(--import-line-strong);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--import-muted);
+}
+
+.import-page-shell .import-icon-button:hover {
+  border-color: rgba(98, 214, 189, 0.55);
+  background: var(--import-accent-soft);
+  color: var(--import-accent);
+}
+
+.import-page-shell .import-primary-button,
+.import-page-shell .import-secondary-button {
+  min-height: 32px;
+  border-radius: 6px;
+  font-size: 11px;
+}
+
+.import-page-shell .import-primary-button {
+  border-color: var(--import-accent);
+  background: var(--import-accent);
+  color: var(--import-bg);
+}
+
+.import-page-shell .import-primary-button:hover {
+  background: #7be0ca;
+}
+
+.import-page-shell .import-secondary-button {
+  border-color: var(--import-line-strong);
+  background: var(--import-panel-raised);
+  color: #b6c3ca;
+}
+
+.import-page-shell .import-panel-heading {
+  min-height: 46px;
+  border-color: var(--import-line);
+  padding: 7px 10px;
+}
+
+.import-page-shell .import-map-panel {
+  grid-template-rows: 46px minmax(0, 1fr);
+}
+
+.import-page-shell .import-panel-heading h2 {
+  margin: 0;
+  font-size: 12px;
+}
+
+.import-page-shell .import-map-tools button,
+.import-page-shell .import-role-toolbar button,
+.import-page-shell .import-action-buttons button {
+  border-color: var(--import-line-strong);
+  border-radius: 5px;
+  background: var(--import-panel-raised);
+  color: #9cadb7;
+}
+
+.import-page-shell .import-map-tools button:hover,
+.import-page-shell .import-role-toolbar button:hover,
+.import-page-shell .import-action-buttons button:hover {
+  border-color: rgba(98, 214, 189, 0.45);
+  color: var(--import-text);
+}
+
+.import-page-shell .import-map-legend {
+  border-color: var(--import-line-strong);
+  background: rgba(17, 26, 34, 0.9);
+  color: var(--import-muted);
+}
+
+.import-page-shell .radius-dot {
+  border-color: var(--import-accent);
+  background: var(--import-accent-soft);
+}
+
+.import-page-shell .import-cluster-marker.is-selected {
+  border-color: #d7fff6;
+  background: var(--import-accent);
+}
+
+.import-page-shell .import-contact-panel {
+  grid-template-rows: 45px 34px minmax(0, 1fr);
+}
+
+.import-page-shell .import-filter-row button {
+  color: var(--import-faint);
+}
+
+.import-page-shell .import-filter-row button.is-active {
+  border-color: var(--import-accent);
+  color: var(--import-accent);
+}
+
+.import-page-shell .import-role-toolbar {
+  border-color: var(--import-line);
+  padding: 3px 7px;
+}
+
+.import-page-shell .import-role-toolbar > span {
+  color: var(--import-muted);
+}
+
+.import-page-shell .import-photo-grid {
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  grid-auto-rows: 108px;
+  gap: 3px;
+  padding: 5px;
+}
+
+.import-page-shell .import-photo-tile {
+  height: 108px;
+  min-height: 108px;
+  border-color: var(--import-line);
+  border-radius: 4px;
+  background: var(--import-bg);
+}
+
+.import-page-shell .import-photo-tile:hover {
+  border-color: var(--import-line-strong);
+}
+
+.import-page-shell .import-photo-tile.is-selected {
+  border-color: var(--import-accent);
+  box-shadow: inset 0 0 0 1px var(--import-accent);
+}
+
+.import-page-shell .import-photo-tile.is-focused {
+  outline-color: #f0c56b;
+}
+
+.import-page-shell .import-photo-tile.is-selected .import-photo-check {
+  border-color: var(--import-accent);
+  background: var(--import-accent);
+  color: var(--import-bg);
+}
+
+.import-page-shell .import-photo-focus {
+  border-color: rgba(240, 197, 107, 0.7);
+  border-radius: 3px;
+  background: rgba(43, 34, 15, 0.88);
+}
+
+.import-page-shell .import-review-editor,
+.import-page-shell .import-inspector {
+  border-color: var(--import-line);
+}
+
+.import-page-shell .import-review-editor label,
+.import-page-shell .import-inspector label,
+.import-page-shell .import-source-local label {
+  color: var(--import-muted);
+}
+
+.import-page-shell .import-review-editor input,
+.import-page-shell .import-review-editor textarea,
+.import-page-shell .import-review-editor select,
+.import-page-shell .import-inspector input,
+.import-page-shell .import-inspector textarea,
+.import-page-shell .import-inspector select,
+.import-page-shell .import-source-local input,
+.import-page-shell .import-assignment-section select {
+  border-color: var(--import-line-strong);
+  border-radius: 5px;
+  background: var(--import-bg);
+  color: var(--import-text);
+}
+
+.import-page-shell .import-review-editor input:focus,
+.import-page-shell .import-review-editor textarea:focus,
+.import-page-shell .import-review-editor select:focus,
+.import-page-shell .import-inspector input:focus,
+.import-page-shell .import-inspector textarea:focus,
+.import-page-shell .import-inspector select:focus,
+.import-page-shell .import-source-local input:focus {
+  border-color: rgba(98, 214, 189, 0.65);
+}
+
+.import-page-shell .import-inspector-section,
+.import-page-shell .import-assignment-section,
+.import-page-shell .import-inspector-save {
+  border-color: var(--import-line);
+}
+
+.import-page-shell .import-section-title {
+  color: #bdc9cf;
+}
+
+.import-page-shell .import-inline-input button,
+.import-page-shell .import-review-drafts-heading > button {
+  border-color: rgba(98, 214, 189, 0.25);
+  border-radius: 5px;
+  background: var(--import-accent-soft);
+  color: #b8f3e6;
+}
+
+.import-page-shell .import-geocode-status a {
+  color: #91aaa9;
+}
+
+.import-page-shell .import-geocode-status a:hover {
+  color: var(--import-accent);
+}
+
+.import-page-shell .import-segmented,
+.import-page-shell .import-search-field,
+.import-page-shell .import-review-draft-list article,
+.import-page-shell .import-review-draft-empty {
+  border-color: var(--import-line-strong);
+  border-radius: 5px;
+}
+
+.import-page-shell .import-segmented button,
+.import-page-shell .import-review-draft-list article,
+.import-page-shell .import-place-results button:hover,
+.import-page-shell .import-place-results button.is-selected {
+  background: var(--import-bg);
+}
+
+.import-page-shell .import-segmented button.is-active,
+.import-page-shell .import-review-draft-list article.is-editing {
+  border-color: rgba(98, 214, 189, 0.45);
+  background: var(--import-accent-soft);
+  color: var(--import-accent);
+}
+
+.import-page-shell .import-inspector-save {
+  background: var(--import-panel-raised);
+  color: var(--import-accent);
+}
+
+.import-page-shell .import-inspector-save:hover {
+  background: var(--import-accent-soft);
+}
+
+.import-page-shell .import-action-bar {
+  min-height: 52px;
+  padding: 7px 9px;
+  box-shadow: 0 -10px 24px rgba(0, 0, 0, 0.18);
+}
+
+.import-page-shell .import-action-summary strong {
+  color: #c7d2d8;
+}
+
+.import-page-shell .import-action-buttons button.primary {
+  border-color: var(--import-accent);
+  background: var(--import-accent);
+  color: var(--import-bg);
+}
+
+.import-page-shell .import-action-buttons button.danger {
+  color: #ec9ca8;
+}
+
+.import-page-shell .import-main-empty {
+  background: var(--import-bg);
+  color: var(--import-faint);
+}
+
+.import-page-shell .import-dialog-backdrop {
+  background: rgba(7, 12, 16, 0.78);
+}
+
+.import-page-shell .import-dialog {
+  border-color: var(--import-line-strong);
+  border-radius: 8px;
+  background: var(--import-panel);
+}
+
+.import-page-shell .import-dialog-heading,
+.import-page-shell .import-dialog-actions,
+.import-page-shell .import-reassign-create {
+  border-color: var(--import-line);
+}
+
+.import-page-shell .import-dialog-heading {
+  min-height: 50px;
+  padding: 9px 12px;
+}
+
+.import-page-shell .import-dialog-heading h2 {
+  margin: 0;
+  font-size: 14px;
+}
+
+.import-page-shell .import-drop-zone,
+.import-page-shell .import-upload-progress,
+.import-page-shell .import-reassign-list > button {
+  border-color: var(--import-line-strong);
+  border-radius: 6px;
+  background: var(--import-bg);
+}
+
+.import-page-shell .import-drop-zone:hover,
+.import-page-shell .import-drop-zone.is-dragging,
+.import-page-shell .import-reassign-list > button:hover {
+  border-color: var(--import-accent);
+  background: var(--import-accent-soft);
+  color: #c8f7ed;
+}
+
+.import-page-shell .manifest-dialog pre {
+  background: var(--import-bg);
+  color: #a9d9cf;
+}
+
+.import-page-shell .import-access-shell {
+  min-height: calc(100dvh - 54px);
+  background: var(--import-bg);
+}
+
+.import-page-shell .import-access-card {
+  border-color: var(--import-line);
+  border-radius: 8px;
+  background: var(--import-panel);
+  padding: 24px;
+}
+
+.import-page-shell .import-access-icon {
+  border-color: rgba(98, 214, 189, 0.25);
+  border-radius: 6px;
+  background: var(--import-accent-soft);
+  color: var(--import-accent);
+}
+
+.import-page-shell .import-access-card textarea {
+  border-color: var(--import-line-strong);
+  background: var(--import-bg);
+}
+
+@media (max-width: 1100px) {
+  .import-page-shell .import-workspace {
+    grid-template-columns: 184px minmax(430px, 1fr) 280px;
+  }
+}
+
+@media (max-width: 920px) {
+  .import-page-shell .import-workspace {
+    display: block;
+    min-height: calc(100dvh - 54px);
+    padding-bottom: 54px;
+  }
+
+  .import-page-shell .import-sidebar-header {
+    height: 46px;
+  }
+
+  .import-page-shell .import-batch-list {
+    height: auto;
+  }
+
+  .import-page-shell .import-center-column {
+    grid-template-rows: 320px auto;
+  }
+
+  .import-page-shell .import-map-panel {
+    min-height: 320px;
+  }
+
+  .import-page-shell .import-action-bar {
+    min-height: 54px;
+  }
+}
+
+@media (max-width: 540px) {
+  .import-page-shell .import-panel-heading {
+    gap: 8px;
+  }
+
+  .import-page-shell .map-heading {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .import-page-shell .import-map-tools {
+    width: 100%;
+    overflow-x: auto;
+  }
+
+  .import-page-shell .import-map-panel {
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+
+  .import-page-shell .import-contact-panel {
+    min-height: 620px;
+  }
+
+  .import-page-shell .import-photo-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-auto-rows: 102px;
+    max-height: 410px;
+  }
+
+  .import-page-shell .import-photo-tile {
+    height: 102px;
+    min-height: 102px;
+  }
+
+  .import-page-shell .import-action-buttons button {
+    min-width: 34px;
+  }
+
+  .import-page-shell .import-dialog-backdrop {
+    padding: 10px;
+  }
+
+  .import-page-shell .import-dialog-actions {
+    padding: 9px 11px;
+  }
+
+  .import-page-shell .import-access-shell {
+    padding: 12px;
+  }
+
+  .import-page-shell .import-access-card {
+    padding: 20px;
+  }
+}

@@ -93,7 +93,7 @@ function SelectedPlaceInspector({ cluster, assets, reviewDrafts, places, busy, e
 
   return (
     <aside className="import-inspector">
-      <div className="import-panel-heading"><div><span className="import-eyebrow">장소 정보</span><h2>{cluster.name || "이름 없는 장소"}</h2></div><span className="import-cluster-id">#{cluster.id.slice(0, 6)}</span></div>
+      <div className="import-panel-heading"><h2>{cluster.name || "이름 없는 장소"}</h2></div>
       <div className="import-inspector-scroll">
         <div className="import-form-grid">
           <label className="span-2">장소명<input value={String(draft.name || "")} onChange={(event) => setDraft({ ...draft, name: event.target.value })} /></label>

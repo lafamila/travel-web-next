@@ -11,7 +11,7 @@ interface ImportClusterMapProps {
   onClearSelection: () => void;
 }
 
-const MAP_STYLE = "https://tiles.openfreemap.org/styles/liberty";
+const MAP_STYLE = "https://tiles.openfreemap.org/styles/positron";
 const RADIUS_SOURCE = "import-selected-radius";
 
 function circleFeature(longitude: number, latitude: number, radiusMeters: number): GeoJSON.Feature<GeoJSON.Polygon> {
@@ -41,14 +41,15 @@ export function ImportClusterMap({ clusters, selectedClusterIds, onSelect, onCle
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
     const markers = markersRef.current;
-    const map = new maplibregl.Map({ container: containerRef.current, style: MAP_STYLE, center: [126.978, 37.5665], zoom: 11 });
+    const map = new maplibregl.Map({ container: containerRef.current, style: MAP_STYLE, center: [126.978, 37.5665], zoom: 11, maxCanvasSize: [8192, 8192] });
+    mapRef.current = map;
     setMapInstance(map);
     map.addControl(new NavigationControl({ showCompass: false }), "bottom-right");
     const initializeStyle = () => {
       if (!map.getSource(RADIUS_SOURCE)) {
         map.addSource(RADIUS_SOURCE, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
-        map.addLayer({ id: `${RADIUS_SOURCE}-fill`, type: "fill", source: RADIUS_SOURCE, paint: { "fill-color": "#4fd1c5", "fill-opacity": 0.12 } });
-        map.addLayer({ id: `${RADIUS_SOURCE}-line`, type: "line", source: RADIUS_SOURCE, paint: { "line-color": "#67e8f9", "line-width": 1.5, "line-dasharray": [2, 2] } });
+        map.addLayer({ id: `${RADIUS_SOURCE}-fill`, type: "fill", source: RADIUS_SOURCE, paint: { "fill-color": "#62d6bd", "fill-opacity": 0.12 } });
+        map.addLayer({ id: `${RADIUS_SOURCE}-line`, type: "line", source: RADIUS_SOURCE, paint: { "line-color": "#62d6bd", "line-width": 1.5, "line-dasharray": [2, 2] } });
       }
       setReady(true);
     };

@@ -139,7 +139,7 @@ export function ImportContactSheet({ batchId, assets, clusters, reviewDrafts, ed
   return (
     <section className="import-contact-panel" aria-label="사진 컨택트 시트">
       <div className="import-panel-heading contact-heading">
-        <div><span className="import-eyebrow">{scopeClusterId ? "Selected place" : filter === "unassigned" ? "Unassigned" : "Contact sheet"}</span><h2>{scopeClusterId ? scopeClusterName || "선택한 장소" : "사진 분류"} <small>{filtered.length}/{assets.length}</small></h2></div>
+        <div><h2>{scopeClusterId ? scopeClusterName || "선택한 장소" : filter === "unassigned" ? "미배정 사진" : "사진 분류"} <small>{filtered.length}/{assets.length}</small></h2></div>
         <div className="import-filter-row" role="group" aria-label="사진 필터">
           {filters.map((item) => <button type="button" key={item.value} className={filter === item.value ? "is-active" : ""} onClick={() => changeFilter(item.value)}>{item.label}</button>)}
         </div>
@@ -189,7 +189,7 @@ export function ImportContactSheet({ batchId, assets, clusters, reviewDrafts, ed
                 <span className="import-photo-fallback"><ImageOff size={18} /></span>
                 <button type="button" className="import-photo-check" aria-label={selected ? `${asset.filename} 선택 해제` : `${asset.filename} 선택`} onMouseDown={(event) => event.preventDefault()} onClick={(event) => { event.stopPropagation(); setFocusedId(asset.id); gridRef.current?.focus({ preventScroll: true }); toggle(asset.id); }}>{selected ? <Check size={12} /> : null}</button>
                 <span className="import-photo-role">{roleLabel[asset.role]}{asset.role === "review" && reviewAssetIds.has(asset.id) ? <b> V</b> : null}</span>
-                {focusedAsset && <span className="import-photo-focus">FOCUS</span>}
+                {focusedAsset && <span className="import-photo-focus">현재</span>}
                 <span className="import-photo-name">{asset.filename}</span>
                 {asset.warnings?.length ? <span className="import-photo-warning">!</span> : null}
               </div>
@@ -272,7 +272,7 @@ function ReassignmentDialog({ clusters, currentClusterId, selectedCount, busy, o
     <div className="import-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) onClose(); }}>
       <div className="import-dialog import-reassign-dialog" role="dialog" aria-modal="true" aria-labelledby="reassign-title">
         <div className="import-dialog-heading">
-          <div><span className="import-eyebrow">사진 {selectedCount}장</span><h2 id="reassign-title">다른 장소로 재배정</h2></div>
+          <div><h2 id="reassign-title">사진 {selectedCount}장 재배정</h2></div>
           <button type="button" disabled={busy} onClick={onClose} aria-label="재배정 닫기"><X size={16} /></button>
         </div>
         <div className="import-reassign-list">
@@ -381,7 +381,7 @@ function ReviewDraftEditor({ draft, selectedAssets, onSave, onCancel, busy }: { 
 
   return (
     <aside className="import-review-editor">
-      <div><span className="import-eyebrow">{draft ? "Edit review" : "New review"}</span><h3>{draft ? "후기 초안 수정" : "후기 초안 추가"}</h3></div>
+      <div><h3>{draft ? "후기 초안 수정" : "후기 초안 추가"}</h3></div>
       {incomplete && <p className="import-warning-box">저장은 가능하지만 평점 또는 본문이 없으면 검증 경고가 표시됩니다.</p>}
       <div className="import-review-rating" role="group" aria-label="평점">
         {[1, 2, 3, 4, 5].map((value) => <button type="button" key={value} className={rating && value <= rating ? "is-active" : ""} onClick={() => setRating(value)} aria-label={`${value}점`} aria-pressed={rating === value}><Star size={16} fill={rating && value <= rating ? "currentColor" : "none"} /></button>)}

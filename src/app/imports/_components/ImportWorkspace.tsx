@@ -26,6 +26,10 @@ import { useAuth } from "@/contexts/AuthContext";
 
 const isDevelopment = process.env.NODE_ENV !== "production";
 const terminalStatuses = new Set(["ready", "published", "failed", "draft"]);
+const batchStatusLabel = {
+  draft: "초안", queued: "처리 대기", processing: "처리 중", ready: "검토 가능",
+  publishing: "게시 중", published: "게시 완료", failed: "실패",
+};
 
 function dateTitle(oldestCapturedAt?: string | null) {
   if (!oldestCapturedAt) return "촬영일 확인 중";
@@ -405,7 +409,7 @@ export function ImportWorkspace() {
   return (
     <main className="import-workspace">
       <aside className={`import-batch-sidebar${selectedBatchId ? " has-selection" : ""}`}>
-        <div className="import-sidebar-header"><div><span className="import-eyebrow">Photo pipeline</span><h1>가져오기 배치</h1></div><button type="button" className="import-icon-button" onClick={() => setSourceOpen(true)} aria-label="새 배치"><Plus size={17} /></button></div>
+        <div className="import-sidebar-header"><h1>가져오기</h1><button type="button" className="import-icon-button" onClick={() => setSourceOpen(true)} aria-label="새 배치" title="새 배치"><Plus size={17} /></button></div>
         <div className="import-batch-list">
           {summaries.map((item) => <BatchListItem key={item.id} batch={item} active={item.id === selectedBatchId} onClick={() => { setSelectedClusterIds([]); setSelectedAssetIds([]); setReviewEditor(null); setAssetViewMode("all"); void loadBatch(item.id); }} />)}
           {!summaries.length && <div className="import-sidebar-empty"><Archive size={24} /><p>아직 배치가 없습니다.</p><button type="button" onClick={() => setSourceOpen(true)}>첫 배치 만들기</button></div>}
@@ -420,7 +424,7 @@ export function ImportWorkspace() {
           <>
             <section className="import-map-panel">
               <div className="import-panel-heading map-heading">
-                <div><button type="button" className="import-mobile-back" onClick={() => setSelectedBatchId(null)}><ChevronLeft size={15} /></button><span className="import-eyebrow">{dateTitle(batch.oldestCapturedAt)}</span><h2>{dateTitle(batch.oldestCapturedAt)} 사진 여행 <small>{batch.status}</small></h2></div>
+                <div><button type="button" className="import-mobile-back" onClick={() => setSelectedBatchId(null)} aria-label="배치 목록"><ChevronLeft size={15} /></button><h2>{dateTitle(batch.oldestCapturedAt)} 사진 여행 <small>{batchStatusLabel[batch.status]}</small></h2></div>
                 <div className="import-map-tools"><button type="button" onClick={clearClusterSelection} disabled={!selectedClusterIds.length || Boolean(busy)}><X size={14} /> 전체 사진</button><button type="button" onClick={mergeClusters} disabled={selectedClusterIds.length < 2 || Boolean(busy)}><Merge size={14} /> 병합</button><button type="button" onClick={splitCluster} disabled={!selectedCluster || !selectedAssetIds.length || Boolean(busy)}><Scissors size={14} /> 분할</button></div>
               </div>
               <ImportClusterMap clusters={batch.clusters} selectedClusterIds={selectedClusterIds} onSelect={selectCluster} onClearSelection={clearClusterSelection} />
@@ -428,7 +432,7 @@ export function ImportWorkspace() {
             <ImportContactSheet batchId={batch.id} assets={batch.assets} clusters={batch.clusters} reviewDrafts={batch.reviewDrafts} editingReviewDraft={reviewEditor ? activeReviewDraft : undefined} isCreatingReviewDraft={Boolean(reviewEditor && !reviewEditor.reviewId)} selectedIds={selectedAssetIds} onSelectionChange={selectAssets} onAssignRole={assignRole} onReassign={assignSelectedAssets} onCreateReassignmentCluster={createReassignmentCluster} onSaveReviewDraft={saveReviewDraft} onCancelReviewDraft={() => setReviewEditor(null)} scopeClusterId={selectedCluster?.id} scopeClusterName={selectedCluster?.name} onClearClusterScope={clearClusterSelection} onViewModeChange={setAssetViewMode} busy={Boolean(busy)} validation={displayValidation} />
           </>
         ) : (
-          <div className="import-main-empty"><FolderOpen size={30} /><h2>사진 가져오기 시작</h2><p>{isDevelopment ? "서버 allowlist 안의 로컬 디렉터리를 지정하세요." : "사진, 영상 또는 ZIP을 한 번에 추가하세요."}</p><button type="button" className="import-primary-button" onClick={() => setSourceOpen(true)}><Plus size={15} /> 새 배치</button></div>
+          <div className="import-main-empty"><FolderOpen size={30} /><h2>사진 가져오기</h2><button type="button" className="import-primary-button" onClick={() => setSourceOpen(true)}><Plus size={15} /> 새 배치</button></div>
         )}
       </div>
 
@@ -449,7 +453,7 @@ function BatchListItem({ batch, active, onClick }: { batch: TravelImportBatchSum
   const progress = progressOf(batch);
   const processed = batch.counts?.total ? batch.counts.processed : batch.progress.current;
   const total = batch.counts?.total || batch.progress.total;
-  return <button type="button" className={`import-batch-item${active ? " is-active" : ""}`} onClick={onClick}><div><strong>{dateTitle(batch.oldestCapturedAt)} 사진 여행</strong><span className={`import-status status-${batch.status}`}>{batch.status}</span></div><p>{processed}/{total} 처리 · {batch.counts?.excluded || 0} 제외</p><div className="import-progress"><i style={{ width: `${progress}%` }} /></div></button>;
+  return <button type="button" className={`import-batch-item${active ? " is-active" : ""}`} onClick={onClick}><div><strong>{dateTitle(batch.oldestCapturedAt)} 사진 여행</strong><span className={`import-status status-${batch.status}`}>{batchStatusLabel[batch.status]}</span></div><p>{processed}/{total} 처리 · {batch.counts?.excluded || 0} 제외</p><div className="import-progress"><i style={{ width: `${progress}%` }} /></div></button>;
 }
 
 const MAX_FILE_UPLOAD_ATTEMPTS = 3;
@@ -751,15 +755,14 @@ function SourceDialog({
     <div className="import-dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) close(); }}>
       <section className="import-dialog" role="dialog" aria-modal="true" aria-labelledby="source-title">
         <div className="import-dialog-heading">
-          <div><span className="import-eyebrow">New source</span><h2 id="source-title">새 사진 배치</h2></div>
+          <h2 id="source-title">새 사진 배치</h2>
           <button type="button" className="import-icon-button" onClick={close} aria-label="새 배치 창 닫기"><X size={16} /></button>
         </div>
         {isDevelopment ? (
           <div className="import-source-local">
             <FolderOpen size={30} />
-            <p>브라우저 업로드 없이 서버의 allowlist root 아래 디렉터리를 읽습니다.</p>
-            <label>allowlist root 아래 상대 경로<input value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder="2026-seoul" autoFocus /></label>
-            <small>허용 범위 밖 경로와 절대 경로는 서버에서 거부됩니다.</small>
+            <label>가져올 폴더<input value={directory} onChange={(event) => setDirectory(event.target.value)} placeholder="2026-seoul" autoFocus /></label>
+            <small>허용된 폴더 안의 상대 경로를 입력하세요.</small>
           </div>
         ) : (
           <>
@@ -796,7 +799,7 @@ function SourceDialog({
 
 function ActionBar({ batch, busy, reviewWarningCount, onSave, onValidate, onProcess, onPublish, onManifest, onDelete }: { batch: TravelImportBatchInterface; busy: string | null; reviewWarningCount: number; onSave: () => void; onValidate: () => void; onProcess: () => void; onPublish: () => void; onManifest: () => void; onDelete: () => void }) {
   const processing = ["queued", "processing", "publishing"].includes(batch.status);
-  return <footer className="import-action-bar"><div className="import-action-summary"><strong>{batch.counts?.total || 0} photos · {batch.clusters.length} places</strong><span>{reviewWarningCount ? `후기 ${reviewWarningCount}개 미완성` : batch.validation?.valid ? "검증 완료" : "검증 대기"}</span></div><div className="import-action-buttons"><button type="button" onClick={onDelete} className="danger" disabled={Boolean(busy) || batch.status === "published"} title="배치 삭제"><Trash2 size={15} /><span>삭제</span></button><button type="button" onClick={onManifest} disabled={Boolean(busy)}><FileJson size={15} /><span>Manifest</span></button><button type="button" onClick={onSave} disabled={Boolean(busy) || processing}><Save size={15} /><span>초안 저장</span></button><button type="button" onClick={onValidate} disabled={Boolean(busy) || processing || !batch.assets.length}><CheckCircle2 size={15} /><span>검증</span></button><button type="button" onClick={onProcess} disabled={Boolean(busy) || processing || ["ready", "published"].includes(batch.status)}><Play size={15} /><span>처리 등록</span></button><button type="button" className="primary" onClick={onPublish} disabled={Boolean(busy) || !batch.publishEnabled || processing || batch.status === "published"}><Upload size={15} /><span>{batch.status === "published" ? "게시 완료" : "게시"}</span></button></div></footer>;
+  return <footer className="import-action-bar"><div className="import-action-summary"><strong>사진 {batch.counts?.total || 0} · 장소 {batch.clusters.length}</strong><span>{reviewWarningCount ? `후기 ${reviewWarningCount}개 미완성` : batch.validation?.valid ? "검증 완료" : "검증 대기"}</span></div><div className="import-action-buttons"><button type="button" onClick={onDelete} className="danger" disabled={Boolean(busy) || batch.status === "published"} title="배치 삭제"><Trash2 size={15} /><span>삭제</span></button><button type="button" onClick={onManifest} disabled={Boolean(busy)} title="가져오기 명세"><FileJson size={15} /><span>명세</span></button><button type="button" onClick={onSave} disabled={Boolean(busy) || processing}><Save size={15} /><span>초안 저장</span></button><button type="button" onClick={onValidate} disabled={Boolean(busy) || processing || !batch.assets.length}><CheckCircle2 size={15} /><span>검증</span></button><button type="button" onClick={onProcess} disabled={Boolean(busy) || processing || ["ready", "published"].includes(batch.status)}><Play size={15} /><span>처리 등록</span></button><button type="button" className="primary" onClick={onPublish} disabled={Boolean(busy) || !batch.publishEnabled || processing || batch.status === "published"}><Upload size={15} /><span>{batch.status === "published" ? "게시 완료" : "게시"}</span></button></div></footer>;
 }
 
 function ManifestDialog({ value, onClose }: { value: TravelImportManifestInterface; onClose: () => void }) {
@@ -805,5 +808,5 @@ function ManifestDialog({ value, onClose }: { value: TravelImportManifestInterfa
     const url = URL.createObjectURL(new Blob([json], { type: "application/json" }));
     const anchor = document.createElement("a"); anchor.href = url; anchor.download = `${value.batch.id}-travel-import.v1.json`; anchor.click(); URL.revokeObjectURL(url);
   };
-  return <div className="import-dialog-backdrop" role="presentation"><section className="import-dialog manifest-dialog" role="dialog" aria-modal="true" aria-labelledby="manifest-title"><div className="import-dialog-heading"><div><span className="import-eyebrow">JSON preview</span><h2 id="manifest-title">Import manifest</h2></div><button type="button" className="import-icon-button" onClick={onClose} aria-label="Manifest 창 닫기"><X size={16} /></button></div><pre>{json}</pre><div className="import-dialog-actions"><button type="button" className="import-secondary-button" onClick={onClose}>닫기</button><button type="button" className="import-primary-button" onClick={download}><Download size={15} /> JSON 내보내기</button></div></section></div>;
+  return <div className="import-dialog-backdrop" role="presentation"><section className="import-dialog manifest-dialog" role="dialog" aria-modal="true" aria-labelledby="manifest-title"><div className="import-dialog-heading"><h2 id="manifest-title">가져오기 명세</h2><button type="button" className="import-icon-button" onClick={onClose} aria-label="명세 창 닫기"><X size={16} /></button></div><pre>{json}</pre><div className="import-dialog-actions"><button type="button" className="import-secondary-button" onClick={onClose}>닫기</button><button type="button" className="import-primary-button" onClick={download}><Download size={15} /> JSON 내보내기</button></div></section></div>;
 }
