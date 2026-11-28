@@ -11,7 +11,8 @@ import maplibregl, {
   type MapMouseEvent,
   type Map as MapLibreMap,
 } from 'maplibre-gl';
-import type { TravelPlaceInterface } from '@/lib/types';
+import type { TravelPlaceCategory, TravelPlaceInterface } from '@/lib/types';
+import { createAirportOverlay } from '@/lib/mapAirports';
 import { localizeAreaLabels, setKoreanAreaLabels } from '@/lib/mapAreaLabels';
 
 interface FloatingPanelAnchor {
@@ -26,6 +27,8 @@ export interface MapBounds {
   neLng: number;
 }
 
+export type PlaceMarkerMode = 'thumbnail' | 'category';
+
 interface TravelMapBoardProps {
   places: TravelPlaceInterface[];
   center: FloatingPanelAnchor;
@@ -38,6 +41,9 @@ interface TravelMapBoardProps {
   onPoiPick?: (place: FloatingPanelAnchor & { name: string; primaryType?: string }) => void;
   picking: boolean;
   boundaries: boolean;
+  airportLayer: boolean;
+  onAirportError: () => void;
+  markerMode: PlaceMarkerMode;
   alternative: boolean;
   focusZoom?: number;
   onBoundsChange?: (bounds: MapBounds) => void;
@@ -136,12 +142,15 @@ function buildMarkerOffsets(places: TravelPlaceInterface[]) {
 
 function buildMarkerContent(options: {
   name: string;
-  category: string;
+  category: TravelPlaceCategory;
   imageUrl?: string | null;
+  mode?: PlaceMarkerMode;
   active: boolean;
   multi: boolean;
   draft?: boolean;
 }) {
+  const thumbnail = options.mode !== 'category' && options.imageUrl;
+  const showCategory = !options.draft && !thumbnail;
   const root = document.createElement(options.draft ? 'div' : 'button');
   root.className = 'travel-marker-shell';
   root.setAttribute('aria-label', options.name);
@@ -154,6 +163,7 @@ function buildMarkerContent(options: {
   const classes = [
     'travel-marker',
     `travel-marker--${options.category}`,
+    showCategory ? 'travel-marker--category' : '',
     options.active ? 'travel-marker--active' : '',
     options.multi ? 'travel-marker--multi' : '',
     options.draft ? 'travel-marker--draft' : '',
@@ -162,17 +172,33 @@ function buildMarkerContent(options: {
     .join(' ');
   card.className = classes;
 
-  const image = document.createElement('span');
-  image.className = 'travel-marker__image';
-  if (options.imageUrl) {
-    image.style.backgroundImage = `url(${options.imageUrl})`;
+  if (showCategory) {
+    const namespace = 'http://www.w3.org/2000/svg';
+    const icon = document.createElementNS(namespace, 'svg');
+    icon.setAttribute('class', 'travel-marker__icon');
+    icon.setAttribute('viewBox', '0 0 24 24');
+    icon.setAttribute('fill', 'none');
+    icon.setAttribute('stroke', 'currentColor');
+    icon.setAttribute('stroke-width', '2');
+    icon.setAttribute('stroke-linecap', 'round');
+    icon.setAttribute('stroke-linejoin', 'round');
+    icon.setAttribute('aria-hidden', 'true');
+    const symbol = document.createElementNS(namespace, 'use');
+    symbol.setAttribute('href', `/maps/place-category-icons.svg#${options.category}`);
+    icon.append(symbol);
+    card.append(icon);
+  } else {
+    const image = document.createElement('span');
+    image.className = 'travel-marker__image';
+    if (thumbnail) image.style.backgroundImage = `url(${thumbnail})`;
+    card.append(image);
   }
 
   const label = document.createElement('span');
   label.className = 'travel-marker__label';
   label.textContent = options.name;
 
-  card.append(image, label);
+  card.append(label);
   root.append(card);
   return root;
 }
@@ -189,6 +215,9 @@ export function TravelMapBoard({
   onPoiPick,
   picking,
   boundaries,
+  airportLayer,
+  onAirportError,
+  markerMode,
   alternative,
   focusZoom,
   onBoundsChange,
@@ -196,6 +225,8 @@ export function TravelMapBoard({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const initialCenterRef = useRef(center);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const airportOverlayRef = useRef<ReturnType<typeof createAirportOverlay> | null>(null);
+  const onAirportErrorRef = useRef(onAirportError);
   const markersRef = useRef<Map<string, Marker>>(new Map());
   const draftMarkerRef = useRef<Marker | null>(null);
   const onMapPickRef = useRef(onMapPick);
@@ -221,7 +252,12 @@ export function TravelMapBoard({
 
   useEffect(() => {
     pickingRef.current = picking;
+    if (picking) airportOverlayRef.current?.closePopup();
   }, [picking]);
+
+  useEffect(() => {
+    onAirportErrorRef.current = onAirportError;
+  }, [onAirportError]);
 
   useEffect(() => {
     boundariesRef.current = boundaries;
@@ -272,6 +308,8 @@ export function TravelMapBoard({
     });
     map.addControl(geolocateControl, 'bottom-right');
     mapRef.current = map;
+    const airportOverlay = createAirportOverlay(map, () => onAirportErrorRef.current());
+    airportOverlayRef.current = airportOverlay;
 
     let resizeFrame: number | null = null;
     const resizeObserver = new ResizeObserver(() => {
@@ -308,10 +346,14 @@ export function TravelMapBoard({
       }
     });
     map.on('click', (event: MapMouseEvent) => {
+      if (airportOverlay.handleClick(event)) return;
+      airportOverlay.closePopup();
       if (pickingRef.current) {
         const point = event.lngLat.wrap();
         onMapPickRef.current({ latitude: point.lat, longitude: point.lng });
-      } else if (onPoiPickRef.current) {
+        return;
+      }
+      if (onPoiPickRef.current) {
         const poiLayers = map.getStyle()?.layers.filter((layer) =>
           layer.type === 'symbol' && ['poi', 'pois'].includes(layer['source-layer'] ?? ''),
         ).map((layer) => layer.id) ?? [];
@@ -346,10 +388,16 @@ export function TravelMapBoard({
       draftMarkerRef.current?.remove();
       markers.forEach((marker) => marker.remove());
       markers.clear();
+      airportOverlay.dispose();
+      airportOverlayRef.current = null;
       map.remove();
       mapRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    airportOverlayRef.current?.setEnabled(airportLayer);
+  }, [airportLayer]);
 
   useEffect(() => {
     if (!mapRef.current) {
@@ -382,6 +430,7 @@ export function TravelMapBoard({
       const element = buildMarkerContent({
         name: place.name,
         category: place.category,
+        mode: markerMode,
         imageUrl: place.coverImageUrl || place.photoUrls[0] || null,
         active: selectedPlaceId === place.id,
         multi: selectedPlaceIds.includes(place.id),
@@ -435,6 +484,7 @@ export function TravelMapBoard({
           longPressed = false;
           return;
         }
+        airportOverlayRef.current?.closePopup();
         onMarkerClickRef.current(place.id);
       });
 
@@ -456,6 +506,7 @@ export function TravelMapBoard({
   }, [
     places,
     mapReady,
+    markerMode,
     selectedPlaceId,
     selectedPlaceIds,
   ]);

@@ -10,6 +10,8 @@
 - 저장 장소 검색 및 페이지당 8개 목록, 지도에서 이름·주소 검색 후 장소 등록
 - 전 세계 벡터 지도 전환과 줌 단계별 행정 경계
 - 지도 지명은 한글이 있으면 한글을 우선 표기하며, 국내 시·도와 시·군·구 이름은 행정 경계 표시와 함께 전환됩니다.
+- 저장 장소 마커를 사진 또는 카테고리별 색·아이콘으로 표시할 수 있습니다.
+- 공항 표시를 켜면 정기편 공항이 줌에 따라 묶여 표시되고, 확대하면 다른 공항도 볼 수 있습니다.
 - 개인 코스 export/import/조회/삭제 구현 보존. 현재 UI에는 표시하지 않음
 - 사용자 검색, 친구 요청, 수락·거절, 요청 현황, 친구 삭제
 - 친구 공개 장소 표시 및 후기 작성
@@ -53,6 +55,8 @@ npm run build
 MapLibre로 OpenFreeMap Positron과 대체 지도인 VersaTiles를 렌더링합니다. 행정 경계는 OpenFreeMap 타일을 사용하며 제공하는 경계 단계는 지역에 따라 다릅니다. 브라우저 지도 API key는 필요하지 않습니다. `NEXT_PUBLIC_*` 값은 빌드 결과에 포함되는 공개 설정이며 secret을 넣으면 안 됩니다.
 
 `public/maps/korea-admin-labels.geojson`의 국내 지명은 통계청 SGIS 자료를 정리한 [vuski/admdongkor](https://github.com/vuski/admdongkor) 2026-07-01판과 [mapcn-kr의 시·도·시·군·구 폴리곤](https://github.com/DevMinGeonPark/mapcn-kr/tree/06c7a3456dd82965bd29042130441515717519ab/data)을 바탕으로 합니다. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)에 따라 폴리곤에서 `mapshaper -points inner`로 내부 표시점을 추출했고, 한글명과 단계만 남겼습니다.
+
+공항 지도 레이어는 공개 [OurAirports 데이터](https://github.com/davidmegginson/ourairports-data)를 사용합니다. `python3 scripts/update-airports.py`로 스냅샷을 갱신할 수 있습니다. 브라우저는 공항 표시를 켰을 때 정기편 공항을 불러오고, 줌 8 이상에서 나머지 공항을 추가로 불러옵니다.
 
 ## API contract
 

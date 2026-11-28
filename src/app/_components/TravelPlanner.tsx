@@ -8,12 +8,13 @@ import type {
 } from 'react';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MapBounds } from './TravelMapBoard';
+import type { MapBounds, PlaceMarkerMode } from './TravelMapBoard';
 import {
   ArchiveRestore,
   ChevronLeft,
   ChevronRight,
   Globe,
+  Image as ImageIcon,
   Layers2,
   LoaderCircle,
   LockKeyhole,
@@ -21,8 +22,10 @@ import {
   MapPinPlus,
   PanelLeftClose,
   PanelLeftOpen,
+  Plane,
   Scan,
   Search,
+  Tags,
   Trash2,
   X,
 } from 'lucide-react';
@@ -235,6 +238,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [isDiscovering, setIsDiscovering] = useState(false);
   const [discoveryError, setDiscoveryError] = useState<string | null>(null);
   const [boundaries, setBoundaries] = useState(true);
+  const [airportLayer, setAirportLayer] = useState(false);
+  const [markerMode, setMarkerMode] = useState<PlaceMarkerMode>('thumbnail');
   const [alternativeMap, setAlternativeMap] = useState(false);
   const [picking, setPicking] = useState(false);
   const [focusZoom, setFocusZoom] = useState<number>();
@@ -1668,6 +1673,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           draftPosition={draftPosition}
           picking={picking}
           boundaries={boundaries}
+          airportLayer={airportLayer}
+          onAirportError={() => setError('공항 정보를 불러오지 못했습니다. 공항 표시를 다시 켜 주세요.')}
+          markerMode={markerMode}
           alternative={alternativeMap}
           onMarkerClick={handleMarkerClick}
           onMarkerLongPress={COURSES_ENABLED ? handleMarkerLongPress : handleMarkerClick}
@@ -1681,6 +1689,17 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             {isLoading ? <LoaderCircle size={17} className="animate-spin" /> : <Scan size={17} />}
           </button>
           <button type="button" className="travel-icon" title="행정 경계" aria-label="행정 경계" aria-pressed={boundaries} onClick={() => setBoundaries((enabled) => !enabled)}><Layers2 size={17} /></button>
+          <button type="button" className="travel-icon" title="공항 표시" aria-label="공항 표시" aria-pressed={airportLayer} onClick={() => setAirportLayer((enabled) => !enabled)}><Plane size={17} /></button>
+          <button
+            type="button"
+            className="travel-icon"
+            aria-label="장소 마커 종류 표시"
+            aria-pressed={markerMode === 'category'}
+            title={markerMode === 'category' ? '썸네일 마커로 전환' : '장소 종류별 마커로 전환'}
+            onClick={() => setMarkerMode((mode) => mode === 'thumbnail' ? 'category' : 'thumbnail')}
+          >
+            {markerMode === 'category' ? <Tags size={17} /> : <ImageIcon size={17} />}
+          </button>
           <button type="button" className="travel-map-style" aria-label="대체 지도" title={alternativeMap ? '기본 지도로 전환' : '대체 지도로 전환'} aria-pressed={alternativeMap} onClick={() => setAlternativeMap((enabled) => !enabled)}>
             {alternativeMap ? '대체 지도' : '기본 지도'}
           </button>
