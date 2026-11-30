@@ -3,6 +3,12 @@ import {
   type GeoJSONSource,
   type Map as MapLibreMap,
 } from 'maplibre-gl';
+import {
+  buildMarkerOffsets,
+  createPlaceMarkerElement,
+  mapPlaceCategory,
+  type PlaceMarkerMode,
+} from './mapPlaceMarker';
 import type { TravelDiscoveredPlace } from './types';
 
 const SOURCE_ID = 'travel-region-selection';
@@ -63,18 +69,24 @@ function removeRegionLayers(map: MapLibreMap) {
   if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
 }
 
-function candidateElement(place: TravelDiscoveredPlace, index: number, onClick: CandidateClickHandler) {
-  const element = document.createElement('button');
-  element.type = 'button';
-  element.className = 'travel-region-candidate';
+function candidateElement(
+  place: TravelDiscoveredPlace,
+  index: number,
+  mode: PlaceMarkerMode,
+  offset: [number, number],
+  onClick: CandidateClickHandler,
+) {
+  const element = createPlaceMarkerElement({
+    name: place.name,
+    category: mapPlaceCategory(place.primaryType),
+    imageUrl: place.thumbnailUrl || place.coverImageUrl,
+    mode,
+    offset,
+    rank: index + 1,
+    rootClassName: 'travel-region-marker',
+  });
   element.dataset.regionPlaceId = place.id;
-  element.setAttribute('aria-label', `${index + 1}. ${place.name}`);
   element.title = place.name;
-
-  const number = document.createElement('span');
-  number.className = 'travel-region-candidate__number';
-  number.textContent = String(index + 1);
-  element.append(number);
   const selectCandidate = (event: MouseEvent) => {
     event.stopPropagation();
     onClick(place, event);
@@ -91,7 +103,7 @@ function candidateElement(place: TravelDiscoveredPlace, index: number, onClick: 
 export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: CandidateClickHandler) {
   let geometry: RegionGeometry | null = null;
   let places: TravelDiscoveredPlace[] = [];
-  let startIndex = 0;
+  let markerMode: PlaceMarkerMode = 'thumbnail';
   let markers: Marker[] = [];
   let disposed = false;
 
@@ -103,9 +115,17 @@ export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: Candi
   function renderMarkers() {
     removeMarkers();
     if (!geometry || disposed) return;
+    const offsets = buildMarkerOffsets(places);
     markers = places.map((place, index) => new Marker({
-      element: candidateElement(place, startIndex + index, onCandidateClick),
-      anchor: 'center',
+      element: candidateElement(
+        place,
+        index,
+        markerMode,
+        offsets.get(place.id) ?? [0, 0],
+        onCandidateClick,
+      ),
+      anchor: 'bottom',
+      offset: offsets.get(place.id) ?? [0, 0],
     })
       .setLngLat([place.longitude, place.latitude])
       .addTo(map));
@@ -119,10 +139,14 @@ export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: Candi
   map.on('style.load', refreshStyle);
 
   return {
-    setData(nextGeometry: RegionGeometry | null, nextPlaces: TravelDiscoveredPlace[], nextStart: number) {
-      startIndex = nextStart;
+    setData(
+      nextGeometry: RegionGeometry | null,
+      nextPlaces: TravelDiscoveredPlace[],
+      nextMarkerMode: PlaceMarkerMode = 'thumbnail',
+    ) {
       geometry = nextGeometry;
       places = nextPlaces;
+      markerMode = nextMarkerMode;
       if (!geometry) {
         removeMarkers();
         removeRegionLayers(map);

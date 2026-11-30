@@ -25,12 +25,14 @@ export function usePlaceDiscovery() {
   const [nextPage, setNextPage] = useState<{ query: string; offset: number } | null>(null);
   const [region, setRegion] = useState<Region | null>(null);
   const [regionPage, setRegionPage] = useState(1);
+  const [regionSelectedPlaceId, setRegionSelectedPlaceId] = useState<string | null>(null);
   const [click, setClick] = useState<RegionClick | null>(null);
   const request = useRef<AbortController | null>(null);
   const regionStart = (regionPage - 1) * REGION_PAGE_SIZE;
   const regionPlaces = useMemo(() => region && results
     ? results.slice(regionStart, regionStart + REGION_PAGE_SIZE)
     : NO_PLACES, [region, results, regionStart]);
+  const regionMapPlaces = region && results ? results : NO_PLACES;
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -43,6 +45,7 @@ export function usePlaceDiscovery() {
     setNextPage(null);
     setRegion(null);
     setRegionPage(1);
+    setRegionSelectedPlaceId(null);
     setClick(null);
   }
 
@@ -123,9 +126,17 @@ export function usePlaceDiscovery() {
     setProvider(next);
   }
 
+  function showRegionPlace(place: TravelDiscoveredPlace) {
+    const index = regionMapPlaces.findIndex((candidate) => candidate.id === place.id);
+    if (index < 0) return;
+    setRegionSelectedPlaceId(place.id);
+    setRegionPage(Math.floor(index / REGION_PAGE_SIZE) + 1);
+  }
+
   return {
     provider, changeProvider, search, selectRegion, reset, results, busy, error, region, click, nextPage, loadMore,
-    regionPlaces, regionStart, regionPage, setRegionPage,
+    regionPlaces, regionMapPlaces, showRegionPlace, regionSelectedPlaceId,
+    regionStart, regionPage, setRegionPage,
     regionPageCount: Math.ceil((results?.length ?? 0) / REGION_PAGE_SIZE),
   };
 }

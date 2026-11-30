@@ -53,10 +53,6 @@ body {
 .travel-discovery-footer > a:first-child { flex: none; }
 .travel-region-credit { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; }
 .travel-region-loading { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 14px 0; font-size: 12px; color: var(--travel-muted); }
-.travel-region-candidate { z-index: 2; display: grid; place-items: center; width: 34px; height: 34px; border: 0; background: transparent; }
-.travel-region-candidate__number { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border: 2px solid white; border-radius: 50%; background: #176453; color: white; font: 650 12px/1 system-ui, sans-serif; box-shadow: 0 1px 5px #183e4280; }
-.travel-region-candidate:is(:hover, :focus-visible) { z-index: 5; }
-.travel-region-candidate:is(:hover, :focus-visible) .travel-region-candidate__number { background: #113c35; }
 .travel-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 32px; gap: 5px; }
 .travel-filters select { min-width: 0; padding-inline: 6px; border: 1px solid var(--travel-border); border-radius: var(--travel-radius); background: var(--travel-base); font-size: 12px; color: var(--travel-text); }
 .travel-active-filters { display: flex; gap: 4px; min-width: 0; }
@@ -101,7 +97,7 @@ body {
 .travel-map .maplibregl-ctrl-group { border-radius: var(--travel-radius); border-color: #b0c0bf; background: #f5f8f6; box-shadow: 0 3px 10px #14283226; }
 .travel-marker { width: 32px; min-width: 32px; height: 32px; border: 2px solid #fff; border-radius: 6px; background: #3b665e; color: white; backdrop-filter: none; }
 .travel-marker__image { border-radius: 3px; background-color: #3b665e; }
-.travel-marker__image:not([style]) { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.travel-marker__image:empty { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .travel-marker__label { border-radius: var(--travel-radius); background: #192a30; color: var(--travel-text); }
 .travel-marker-shell:focus-visible { z-index: 1000; }
 .travel-marker-shell:focus-visible .travel-marker__label { opacity: 1; translate: 0 -4px; }

@@ -245,6 +245,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [picking, setPicking] = useState(false);
   const [focusZoom, setFocusZoom] = useState<number>();
   const editorRef = useRef<HTMLElement>(null);
+  const discoveryListRef = useRef<HTMLDivElement>(null);
   const [deletedPlacesOpen, setDeletedPlacesOpen] = useState(false);
   const [duplicatePrompt, setDuplicatePrompt] = useState<{
     existingName: string;
@@ -1562,12 +1563,13 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         </>
       ) : (
         <>
-          <div className="travel-place-list" aria-label={discovery.click ? '지역 추천 목록' : '지도 검색 결과'} aria-busy={discovery.busy}>
+          <div ref={discoveryListRef} className="travel-place-list" aria-label={discovery.click ? '지역 추천 목록' : '지도 검색 결과'} aria-busy={discovery.busy}>
             {discovery.click && discovery.busy && <p className="travel-region-loading" role="status"><LoaderCircle size={15} className="animate-spin" />{discovery.region ? '추천 장소 검색 중' : '행정 경계 확인 중'}</p>}
             {discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error} {discovery.click && <button type="button" className="underline" onClick={() => discovery.click && void discovery.selectRegion(discovery.click)}>다시 시도</button>}</p>}
             {discovery.results?.length === 0 && <p className="travel-list-state" role="status">{discovery.region ? '이 구역의 추천 장소가 없습니다.' : '검색 결과가 없습니다.'}</p>}
             {(discovery.region ? discovery.regionPlaces : discovery.results)?.map((result, index) => (
-              <button type="button" className="travel-place-row" key={result.id} onClick={() => openResolvedCreateEditor(result)} aria-label={`${result.name} 등록`}>
+              <button type="button" className="travel-place-row" key={result.id} aria-pressed={discovery.region ? discovery.regionSelectedPlaceId === result.id : undefined}
+                onClick={() => { if (discovery.region) discovery.showRegionPlace(result); openResolvedCreateEditor(result); }} aria-label={`${result.name} 등록`}>
                 <span className="travel-place-thumb travel-discovery-thumb">
                   <MapPin size={18} aria-hidden="true" />
                   {result.thumbnailUrl && (
@@ -1714,9 +1716,21 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           regionPicking={regionPicking}
           onRegionPick={handleRegionPick}
           regionGeometry={discovery.region?.geometry ?? null}
-          regionPlaces={discovery.regionPlaces}
-          regionStart={discovery.regionStart}
-          onRegionPlacePick={openResolvedCreateEditor}
+          regionPlaces={discovery.regionMapPlaces}
+          onRegionPlacePick={(place) => {
+            setPlacesOpen(true);
+            discovery.showRegionPlace(place);
+            openResolvedCreateEditor(place);
+            requestAnimationFrame(() => {
+              const list = discoveryListRef.current;
+              const row = list?.querySelector('[aria-pressed="true"]');
+              if (!list || !row) return;
+              const bounds = list.getBoundingClientRect();
+              const target = row.getBoundingClientRect();
+              if (target.top < bounds.top) list.scrollTop += target.top - bounds.top;
+              else if (target.bottom > bounds.bottom) list.scrollTop += target.bottom - bounds.bottom;
+            });
+          }}
           markerMode={markerMode}
           alternative={alternativeMap}
           onMarkerClick={handleMarkerClick}

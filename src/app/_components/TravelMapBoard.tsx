@@ -11,11 +11,16 @@ import maplibregl, {
   type MapMouseEvent,
   type Map as MapLibreMap,
 } from 'maplibre-gl';
-import type { TravelDiscoveredPlace, TravelPlaceCategory, TravelPlaceInterface } from '@/lib/types';
+import type { TravelDiscoveredPlace, TravelPlaceInterface } from '@/lib/types';
 import { createAirportOverlay } from '@/lib/mapAirports';
-import { MAP_PIN_HEIGHT, MAP_PIN_SHAPE, MAP_PIN_TIP_X, MAP_PIN_TIP_Y, MAP_PIN_WIDTH } from '@/lib/mapPin';
 import { localizeAreaLabels, setKoreanAreaLabels } from '@/lib/mapAreaLabels';
+import {
+  buildMarkerOffsets,
+  createPlaceMarkerElement,
+  type PlaceMarkerMode,
+} from '@/lib/mapPlaceMarker';
 import { createMapRegionOverlay } from '@/lib/mapRegionOverlay';
+import './region-markers.css';
 
 interface FloatingPanelAnchor {
   latitude: number;
@@ -29,7 +34,7 @@ export interface MapBounds {
   neLng: number;
 }
 
-export type PlaceMarkerMode = 'thumbnail' | 'category';
+export type { PlaceMarkerMode } from '@/lib/mapPlaceMarker';
 
 interface TravelMapBoardProps {
   places: TravelPlaceInterface[];
@@ -46,7 +51,6 @@ interface TravelMapBoardProps {
   onRegionPick: (coords: { latitude: number; longitude: number }, zoom: number) => void;
   regionGeometry: GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
   regionPlaces: TravelDiscoveredPlace[];
-  regionStart: number;
   onRegionPlacePick: (place: TravelDiscoveredPlace) => void;
   boundaries: boolean;
   airportLayer: boolean;
@@ -63,7 +67,6 @@ const MAP_STYLES = {
 };
 const ADMIN_SOURCE = 'travel-administrative';
 const DISCOVERY_POIS = 'travel-discovery-pois';
-const MARKER_SIZE = 32;
 const ADMIN_LEVEL: ExpressionSpecification = ['to-number', ['get', 'admin_level'], 99];
 const ADMIN_BANDS = [
   { id: 'regional', min: 3, max: 4, zoom: 4, width: 1.6, color: '#317b70' },
@@ -114,129 +117,6 @@ function showDiscoveryPlaces(map: MapLibreMap, enabled: boolean) {
   if (map.getLayer(DISCOVERY_POIS)) map.setLayoutProperty(DISCOVERY_POIS, 'visibility', enabled ? 'visible' : 'none');
 }
 
-function buildMarkerOffsets(places: TravelPlaceInterface[]) {
-  const coordinateGroups = new Map<string, TravelPlaceInterface[]>();
-  places.forEach((place) => {
-    const key = `${place.latitude}:${place.longitude}`;
-    const group = coordinateGroups.get(key) ?? [];
-    group.push(place);
-    coordinateGroups.set(key, group);
-  });
-
-  const offsets = new Map<string, [number, number]>();
-  coordinateGroups.forEach((group) => {
-    const sorted = [...group].sort((left, right) => left.id.localeCompare(right.id));
-    if (sorted.length === 1) {
-      offsets.set(sorted[0].id, [0, 0]);
-      return;
-    }
-    if (sorted.length === 2) {
-      offsets.set(sorted[0].id, [-MARKER_SIZE / 2 - 2, 0]);
-      offsets.set(sorted[1].id, [MARKER_SIZE / 2 + 2, 0]);
-      return;
-    }
-
-    const radius = Math.max(26, sorted.length * 7);
-    sorted.forEach((place, index) => {
-      const angle = (index / sorted.length) * Math.PI * 2 - Math.PI / 2;
-      offsets.set(place.id, [
-        Math.round(Math.cos(angle) * radius),
-        Math.round(Math.sin(angle) * radius),
-      ]);
-    });
-  });
-  return offsets;
-}
-
-function buildCategoryPin(category: TravelPlaceCategory, [offsetX, offsetY]: [number, number]) {
-  const namespace = 'http://www.w3.org/2000/svg';
-  const pin = document.createElementNS(namespace, 'svg');
-  pin.setAttribute('class', 'travel-marker__pin');
-  pin.setAttribute('viewBox', `0 0 ${MAP_PIN_WIDTH} ${MAP_PIN_HEIGHT}`);
-  pin.setAttribute('aria-hidden', 'true');
-
-  if (offsetX || offsetY) {
-    const locationX = String(MAP_PIN_TIP_X - offsetX);
-    const locationY = String(MAP_PIN_TIP_Y - offsetY);
-    const leader = document.createElementNS(namespace, 'line');
-    leader.setAttribute('class', 'travel-marker__leader');
-    leader.setAttribute('x1', String(MAP_PIN_TIP_X));
-    leader.setAttribute('y1', String(MAP_PIN_TIP_Y));
-    leader.setAttribute('x2', locationX);
-    leader.setAttribute('y2', locationY);
-    const location = document.createElementNS(namespace, 'circle');
-    location.setAttribute('class', 'travel-marker__location');
-    location.setAttribute('cx', locationX);
-    location.setAttribute('cy', locationY);
-    location.setAttribute('r', '2');
-    pin.append(leader, location);
-  }
-
-  const shape = document.createElementNS(namespace, 'path');
-  shape.setAttribute('class', 'travel-marker__shape');
-  shape.setAttribute('d', MAP_PIN_SHAPE);
-  const icon = document.createElementNS(namespace, 'use');
-  icon.setAttribute('class', 'travel-marker__icon');
-  icon.setAttribute('href', `/maps/place-category-icons.svg#${category}`);
-  icon.setAttribute('x', '7');
-  icon.setAttribute('y', '6');
-  icon.setAttribute('width', '18');
-  icon.setAttribute('height', '18');
-  pin.append(shape, icon);
-  return pin;
-}
-
-function buildMarkerContent(options: {
-  name: string;
-  category: TravelPlaceCategory;
-  imageUrl?: string | null;
-  mode?: PlaceMarkerMode;
-  offset?: [number, number];
-  active: boolean;
-  multi: boolean;
-  draft?: boolean;
-}) {
-  const thumbnail = options.mode !== 'category' && options.imageUrl;
-  const showCategory = !options.draft && !thumbnail;
-  const root = document.createElement(options.draft ? 'div' : 'button');
-  root.className = 'travel-marker-shell';
-  root.setAttribute('aria-label', options.name);
-  if (root instanceof HTMLButtonElement) {
-    root.type = 'button';
-    root.setAttribute('aria-pressed', String(options.active || options.multi));
-  }
-
-  const card = document.createElement('span');
-  const classes = [
-    'travel-marker',
-    `travel-marker--${options.category}`,
-    showCategory ? 'travel-marker--category' : '',
-    options.active ? 'travel-marker--active' : '',
-    options.multi ? 'travel-marker--multi' : '',
-    options.draft ? 'travel-marker--draft' : '',
-  ]
-    .filter(Boolean)
-    .join(' ');
-  card.className = classes;
-
-  if (showCategory) {
-    card.append(buildCategoryPin(options.category, options.offset ?? [0, 0]));
-  } else {
-    const image = document.createElement('span');
-    image.className = 'travel-marker__image';
-    if (thumbnail) image.style.backgroundImage = `url(${thumbnail})`;
-    card.append(image);
-  }
-
-  const label = document.createElement('span');
-  label.className = 'travel-marker__label';
-  label.textContent = options.name;
-
-  card.append(label);
-  root.append(card);
-  return root;
-}
-
 export function TravelMapBoard({
   places,
   center,
@@ -252,7 +132,6 @@ export function TravelMapBoard({
   onRegionPick,
   regionGeometry,
   regionPlaces,
-  regionStart,
   onRegionPlacePick,
   boundaries,
   airportLayer,
@@ -513,8 +392,8 @@ export function TravelMapBoard({
 
   useEffect(() => {
     if (!mapReady) return;
-    regionOverlayRef.current?.setData(regionGeometry, regionPlaces, regionStart);
-  }, [mapReady, regionGeometry, regionPlaces, regionStart]);
+    regionOverlayRef.current?.setData(regionGeometry, regionPlaces, markerMode);
+  }, [mapReady, markerMode, regionGeometry, regionPlaces]);
 
   useEffect(() => {
     if (!mapReady || !regionPicking) return;
@@ -550,7 +429,7 @@ export function TravelMapBoard({
     places.forEach((place) => {
       const existingMarker = markersRef.current.get(place.id);
       const offset = markerOffsets.get(place.id) ?? [0, 0];
-      const element = buildMarkerContent({
+      const element = createPlaceMarkerElement({
         name: place.name,
         category: place.category,
         mode: markerMode,
@@ -663,7 +542,7 @@ export function TravelMapBoard({
       return;
     }
 
-    const element = buildMarkerContent({
+    const element = createPlaceMarkerElement({
       name: '새 장소',
       category: 'other',
       active: false,

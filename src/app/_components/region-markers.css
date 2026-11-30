@@ -1,0 +1,48 @@
+.travel-marker__image--thumbnail {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+.travel-marker__image--thumbnail img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.travel-region-marker .travel-marker {
+  box-shadow: 0 3px 10px #14283255;
+}
+
+.travel-region-marker .travel-marker--category {
+  box-shadow: none;
+}
+
+.travel-region-marker__rank {
+  position: absolute;
+  z-index: 2;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  min-width: 19px;
+  height: 19px;
+  place-items: center;
+  padding: 0 4px;
+  border: 2px solid #fff;
+  border-radius: 10px;
+  background: #113c35;
+  color: #fff;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.travel-region-marker:is(:hover, :focus-visible) {
+  z-index: 1000;
+}
+
+.travel-region-marker:is(:hover, :focus-visible) .travel-region-marker__rank {
+  background: #276f5f;
+}
