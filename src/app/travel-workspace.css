@@ -49,6 +49,7 @@ body {
 .travel-region-heading small, .travel-region-heading strong { display: block; }
 .travel-region-heading small { color: var(--travel-muted); font-size: 11px; }
 .travel-region-heading strong { font-size: 14px; overflow-wrap: anywhere; }
+.travel-region-category { min-width: 0; max-width: 110px; height: 32px; padding-inline: 6px; border: 1px solid var(--travel-border); border-radius: var(--travel-radius); background: var(--travel-base); color: var(--travel-text); font-size: 12px; }
 .travel-discovery-footer { gap: 10px; }
 .travel-discovery-footer > a:first-child { flex: none; }
 .travel-region-credit { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; }

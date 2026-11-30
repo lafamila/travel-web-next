@@ -3,7 +3,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, discoverTravelPlaces, getRegionRecommendations } from '@/lib/api';
 import { containsAdminPoint, resolveAdminSelection } from '@/lib/mapAdminSelection';
-import type { DiscoveryProvider, TravelDiscoveredPlace } from '@/lib/types';
+import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
+import type { DiscoveryProvider, TravelDiscoveredPlace, TravelPlaceCategory } from '@/lib/types';
 
 type Region = NonNullable<Awaited<ReturnType<typeof resolveAdminSelection>>>;
 type RegionClick = { latitude: number; longitude: number; zoom: number };
@@ -25,14 +26,17 @@ export function usePlaceDiscovery() {
   const [nextPage, setNextPage] = useState<{ query: string; offset: number } | null>(null);
   const [region, setRegion] = useState<Region | null>(null);
   const [regionPage, setRegionPage] = useState(1);
+  const [regionCategory, setRegionCategory] = useState<TravelPlaceCategory | 'all'>('all');
   const [regionSelectedPlaceId, setRegionSelectedPlaceId] = useState<string | null>(null);
   const [click, setClick] = useState<RegionClick | null>(null);
   const request = useRef<AbortController | null>(null);
   const regionStart = (regionPage - 1) * REGION_PAGE_SIZE;
-  const regionPlaces = useMemo(() => region && results
-    ? results.slice(regionStart, regionStart + REGION_PAGE_SIZE)
-    : NO_PLACES, [region, results, regionStart]);
-  const regionMapPlaces = region && results ? results : NO_PLACES;
+  const regionMapPlaces = useMemo(() => {
+    if (!region || !results) return NO_PLACES;
+    if (regionCategory === 'all') return results;
+    return results.filter((place) => mapPlaceCategory(place.primaryType) === regionCategory);
+  }, [region, results, regionCategory]);
+  const regionPlaces = regionMapPlaces.slice(regionStart, regionStart + REGION_PAGE_SIZE);
 
   useEffect(() => () => request.current?.abort(), []);
 
@@ -133,10 +137,16 @@ export function usePlaceDiscovery() {
     setRegionPage(Math.floor(index / REGION_PAGE_SIZE) + 1);
   }
 
+  function changeRegionCategory(category: typeof regionCategory) {
+    setRegionCategory(category);
+    setRegionPage(1);
+    setRegionSelectedPlaceId(null);
+  }
+
   return {
     provider, changeProvider, search, selectRegion, reset, results, busy, error, region, click, nextPage, loadMore,
     regionPlaces, regionMapPlaces, showRegionPlace, regionSelectedPlaceId,
-    regionStart, regionPage, setRegionPage,
-    regionPageCount: Math.ceil((results?.length ?? 0) / REGION_PAGE_SIZE),
+    regionStart, regionPage, setRegionPage, regionCategory, changeRegionCategory,
+    regionPageCount: Math.ceil(regionMapPlaces.length / REGION_PAGE_SIZE),
   };
 }

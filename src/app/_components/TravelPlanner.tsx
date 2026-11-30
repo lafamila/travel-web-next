@@ -1469,6 +1469,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         <div className="travel-region-heading">
           <MapPinned size={17} aria-hidden="true" />
           <div><small>지역 추천 · 리뷰 기준</small><strong>{discovery.region?.name || '선택한 지역'}</strong></div>
+          <select className="travel-region-category" aria-label="추천 카테고리 필터" value={discovery.regionCategory}
+            onChange={(event) => discovery.changeRegionCategory(event.target.value as typeof discovery.regionCategory)}>
+            <option value="all">카테고리 전체</option>
+            {TRAVEL_PLACE_CATEGORIES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+          </select>
           <button type="button" className="travel-icon" title="지역 선택 해제" aria-label="지역 선택 해제" onClick={discovery.reset}><X size={16} /></button>
         </div>
       ) : (
@@ -1538,7 +1543,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           <div ref={discoveryListRef} className="travel-place-list" aria-label={discovery.click ? '지역 추천 목록' : '지도 검색 결과'} aria-busy={discovery.busy}>
             {discovery.click && discovery.busy && <p className="travel-region-loading" role="status"><LoaderCircle size={15} className="animate-spin" />{discovery.region ? '추천 장소 검색 중' : '행정 경계 확인 중'}</p>}
             {discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error} {discovery.click && <button type="button" className="underline" onClick={() => discovery.click && void discovery.selectRegion(discovery.click)}>다시 시도</button>}</p>}
-            {discovery.results?.length === 0 && <p className="travel-list-state" role="status">{discovery.region ? '이 구역의 추천 장소가 없습니다.' : '검색 결과가 없습니다.'}</p>}
+            {discovery.results && (discovery.region ? discovery.regionMapPlaces : discovery.results).length === 0 && (
+              <p className="travel-list-state" role="status">{!discovery.region ? '검색 결과가 없습니다.'
+                : discovery.results.length ? '선택한 카테고리의 추천 장소가 없습니다.' : '이 구역의 추천 장소가 없습니다.'}</p>
+            )}
             {(discovery.region ? discovery.regionPlaces : discovery.results)?.map((result, index) => (
               <button type="button" className="travel-place-row" key={result.id} aria-pressed={discovery.region ? discovery.regionSelectedPlaceId === result.id : undefined}
                 onClick={() => { if (discovery.region) discovery.showRegionPlace(result); openResolvedCreateEditor(result); }} aria-label={`${result.name} 등록`}>
@@ -1559,7 +1567,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           </div>
           {discovery.region && discovery.regionPageCount > 1 && (
             <div className="travel-pagination" aria-label="지역 추천 페이지">
-              <span>{discovery.results?.length}곳</span>
+              <span>{discovery.regionMapPlaces.length}곳</span>
               <div>
                 <button type="button" className="travel-icon" aria-label="이전 추천 페이지" disabled={discovery.regionPage <= 1} onClick={() => discovery.setRegionPage(discovery.regionPage - 1)}><ChevronLeft size={16} /></button>
                 <span>{discovery.regionPage} / {discovery.regionPageCount}</span>
