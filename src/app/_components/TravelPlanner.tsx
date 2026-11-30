@@ -1568,7 +1568,16 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             {discovery.results?.length === 0 && <p className="travel-list-state" role="status">{discovery.region ? '이 구역의 추천 장소가 없습니다.' : '검색 결과가 없습니다.'}</p>}
             {(discovery.region ? discovery.regionPlaces : discovery.results)?.map((result, index) => (
               <button type="button" className="travel-place-row" key={result.id} onClick={() => openResolvedCreateEditor(result)} aria-label={`${result.name} 등록`}>
-                <span className="travel-place-thumb">{discovery.region ? discovery.regionStart + index + 1 : <MapPin size={18} />}</span>
+                <span className="travel-place-thumb travel-discovery-thumb">
+                  <MapPin size={18} aria-hidden="true" />
+                  {result.thumbnailUrl && (
+                    // The provider serves a pre-sized square image directly from its CDN.
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img key={result.thumbnailUrl} src={result.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+                      onError={(event) => { event.currentTarget.hidden = true; }} />
+                  )}
+                  {discovery.region && <span className="travel-thumb-rank">{discovery.regionStart + index + 1}</span>}
+                </span>
                 <span className="travel-place-meta"><strong>{result.name}</strong><small>{[result.address || result.areaName, result.reviewCount && result.rating ? `★ ${result.rating.toFixed(1)} (${result.reviewCount})` : null].filter(Boolean).join(' · ')}</small></span>
                 <MapPinPlus className="travel-row-end" size={17} />
               </button>

@@ -68,6 +68,9 @@ body {
 .travel-place-row:hover, .travel-place-row[aria-pressed="true"] { border-color: #4b786c; background: #20362f; }
 .travel-place-thumb { display: grid; place-items: center; flex: 0 0 39px; height: 39px; border-radius: 4px; background: #273a42 center / cover; color: #8cc9be; }
 .travel-place-meta { flex: 1; min-width: 0; }
+.travel-discovery-thumb { position: relative; overflow: hidden; }
+.travel-discovery-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.travel-thumb-rank { position: absolute; left: 0; bottom: 0; min-width: 16px; padding: 1px 3px; border-top-right-radius: 3px; background: #145548; color: white; text-align: center; font: 650 11px/15px system-ui, sans-serif; }
 .travel-place-meta strong, .travel-place-meta small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .travel-place-meta strong { font-weight: 630; font-size: 13px; }
 .travel-place-meta small { margin-top: 2px; color: var(--travel-muted); font-size: 11px; }

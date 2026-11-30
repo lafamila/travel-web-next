@@ -223,6 +223,8 @@ export interface TravelDiscoveredPlace {
   longitude: number;
   primaryType?: string | null;
   areaName?: string | null;
+  thumbnailUrl?: string | null;
+  coverImageUrl?: string | null;
   rating?: number | null;
   reviewCount?: number | null;
 }
