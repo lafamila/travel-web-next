@@ -1,0 +1,11 @@
+.place-tags { min-width: 0; display: grid; gap: 5px; }
+.place-tags > label { color: var(--travel-muted); font-size: 13px; }
+.place-tags :is(input, .tag-chip) { min-width: 0; border: 1px solid var(--travel-border); border-radius: 5px; background: var(--travel-base); color: var(--travel-text); }
+.place-tags input { width: 100%; padding: 5px 8px; font-size: 13px; }
+.place-tags ul { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; }
+.place-tags li, .tag-chip { display: flex; align-items: center; gap: 3px; min-width: 0; }
+.place-tags .tag-grip { flex: none; cursor: grab; color: var(--travel-muted); }
+.place-tags .tag-chip { width: fit-content; max-width: calc(100% - 22px); padding: 1px 3px; }
+.place-tags .tag-chip button { min-height: 24px; padding: 0 4px; font-size: 12px; overflow-wrap: anywhere; }
+.place-tags .tag-chip button:last-child { flex: none; color: var(--travel-muted); }
+.place-tags .tag-rename { width: min(100% - 22px, 18em); }

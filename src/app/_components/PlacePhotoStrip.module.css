@@ -1,0 +1,138 @@
+.strip {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+}
+
+.tile,
+.addTile {
+  position: relative;
+  aspect-ratio: 1;
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.tile {
+  border: 1px solid #43545e;
+  background: #111a21;
+}
+
+.previewButton {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.previewButton img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.previewButton:hover img {
+  filter: brightness(1.08);
+}
+
+.previewButton:focus-visible,
+.removeButton:focus-visible,
+.addTile:focus-visible {
+  outline: 2px solid #8ae8d0;
+  outline-offset: -2px;
+}
+
+.number {
+  position: absolute;
+  z-index: 2;
+  bottom: 5px;
+  left: 5px;
+  display: grid;
+  width: 20px;
+  height: 20px;
+  place-items: center;
+  border: 1px solid rgb(255 255 255 / 28%);
+  border-radius: 50%;
+  background: rgb(11 20 26 / 86%);
+  color: #f4fbfa;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.removeButton {
+  position: absolute;
+  z-index: 3;
+  top: 0;
+  right: 0;
+  display: grid;
+  width: 32px;
+  height: 32px;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: #fff;
+  padding: 0;
+}
+
+.removeButton::before {
+  position: absolute;
+  width: 23px;
+  height: 23px;
+  border: 1px solid rgb(255 255 255 / 24%);
+  border-radius: 50%;
+  background: rgb(17 26 33 / 88%);
+  content: '';
+}
+
+.removeButton:hover::before {
+  border-color: #fca5a5;
+  background: #6b3037;
+}
+
+.removeButton svg {
+  position: relative;
+}
+
+.addTile {
+  display: grid;
+  min-height: 70px;
+  place-items: center;
+  border: 1px dashed #5c727c;
+  background: #162129;
+  color: #9eb0b7;
+  padding: 8px;
+}
+
+.addTile:hover,
+.addTile.dragging {
+  border-color: #64d9bc;
+  background: #18352f;
+  color: #bff9e9;
+}
+
+.fileInput {
+  position: fixed;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 390px) {
+  .strip {
+    gap: 6px;
+  }
+
+  .addTile {
+    min-height: 64px;
+  }
+}

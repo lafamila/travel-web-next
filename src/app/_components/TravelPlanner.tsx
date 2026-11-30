@@ -18,6 +18,7 @@ import {
   Layers2,
   LoaderCircle,
   LockKeyhole,
+  LocateFixed,
   MapPin,
   MapPinPlus,
   MapPinned,
@@ -32,7 +33,9 @@ import {
 } from 'lucide-react';
 import { DeletedPlacesModal } from './DeletedPlacesModal';
 import { ImageGalleryModal } from './ImageGalleryModal';
+import { PlacePhotoStrip } from './PlacePhotoStrip';
 import { usePlaceDiscovery } from './usePlaceDiscovery';
+import { useAddressLookup } from './useAddressLookup';
 import {
   createTravelPlace,
   createTravelReview,
@@ -63,8 +66,10 @@ import type {
   TravelVisibility,
 } from '@/lib/types';
 import { Button } from '@/components/ui/Button';
+import { TagEditor } from '@/components/ui/TagEditor';
 import { useAuth } from '@/contexts/AuthContext';
 import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
+import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
 
 const TravelMapBoard = dynamic(
   () => import('./TravelMapBoard').then((module) => module.TravelMapBoard),
@@ -93,25 +98,6 @@ const MAP_LINK_HOSTS = new Set([
   'pcmap.place.naver.com',
 ]);
 
-const PRIMARY_TYPE_TO_CATEGORY: Record<string, TravelPlaceCategory> = {
-  restaurant: 'food', meal_delivery: 'food', meal_takeaway: 'food',
-  bakery: 'food', food: 'food',
-  cafe: 'coffee', coffee_shop: 'coffee',
-  bar: 'bar', night_club: 'bar', pub: 'bar',
-  museum: 'culture', art_gallery: 'culture', library: 'culture',
-  movie_theater: 'culture', tourist_attraction: 'culture',
-  park: 'nature', campground: 'nature', beach: 'nature',
-  shopping_mall: 'shopping', store: 'shopping',
-  clothing_store: 'shopping', supermarket: 'shopping',
-  hotel: 'stay', motel: 'stay', lodging: 'stay',
-  hostel: 'stay', resort_hotel: 'stay',
-  '음식점': 'food', '한식': 'food', '중식': 'food', '일식': 'food', '양식': 'food',
-  '카페': 'coffee', '베이커리': 'coffee',
-  '술집': 'bar',
-  '복합문화공간': 'culture', '관광명소': 'culture', '미술관': 'culture', '박물관': 'culture',
-  '호텔': 'stay', '펜션': 'stay', '게스트하우스': 'stay',
-};
-
 function isSupportedMapLink(value: string) {
   try {
     const parsed = new URL(value);
@@ -124,14 +110,6 @@ function isSupportedMapLink(value: string) {
 
 function normalizePlaceName(value: string) {
   return value.toLocaleLowerCase('ko-KR').replace(/[^\p{L}\p{N}]/gu, '');
-}
-
-function mapPrimaryTypeToCategory(primaryType: string | null | undefined): TravelPlaceCategory {
-  if (!primaryType) return 'other';
-  const category = TRAVEL_PLACE_CATEGORIES.find(({ value }) => value === primaryType);
-  if (category) return category.value;
-  const normalized = primaryType.toLowerCase().replace(/[\s-]/g, '_');
-  return PRIMARY_TYPE_TO_CATEGORY[normalized] ?? 'other';
 }
 
 function getPlaceImage(place: TravelPlaceInterface) {
@@ -201,7 +179,7 @@ const DEFAULT_PLACE_FORM = {
   description: '',
   openingHours: '',
   specialNotes: '',
-  tags: '',
+  tags: [] as string[],
   visibility: 'public' as TravelVisibility,
 };
 
@@ -259,8 +237,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [lookupQuery, setLookupQuery] = useState('');
   const [keywordFilter, setKeywordFilter] = useState<string | null>(null);
   const [placeForm, setPlaceForm] = useState(DEFAULT_PLACE_FORM);
+  const [placeFormVersion, setPlaceFormVersion] = useState(0);
+  const addressLookup = useAddressLookup((address) => setPlaceForm((prev) => ({ ...prev, address })));
+  const editorSession = useRef(0);
   const [placePhotoUrls, setPlacePhotoUrls] = useState<string[]>([]);
   const [placeCoverMediaId, setPlaceCoverMediaId] = useState<string | null>(null);
+  const [standaloneCoverUrl, setStandaloneCoverUrl] = useState<string | null>(null);
   const [placePhotoMediaIds, setPlacePhotoMediaIds] = useState<string[]>([]);
   const [placeExternalCoverImageUrl, setPlaceExternalCoverImageUrl] =
     useState<string | null>(null);
@@ -315,11 +297,26 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     ),
   );
 
+  const syncPlacePhotos = (place: TravelPlaceInterface) => {
+    const externalCover = getExternalPlaceCoverImageUrl(place);
+    const separateCover = place.coverMediaId && !place.photoMediaIds.includes(place.coverMediaId);
+    setStandaloneCoverUrl(separateCover ? place.coverImageUrl ?? null : null);
+    setPlacePhotoUrls(externalCover && !place.photoUrls.includes(externalCover)
+      ? [...place.photoUrls, externalCover] : place.photoUrls);
+    setPlaceCoverMediaId(place.coverMediaId ?? null);
+    setPlacePhotoMediaIds(place.photoMediaIds);
+    setPlaceExternalCoverImageUrl(externalCover);
+    setPlaceExternalPhotoUrls(getExternalPlacePhotoUrls(place));
+    setNewPlaceFiles([]);
+  };
+
   const syncPlaceForm = (
     place: TravelPlaceInterface | null,
     coords?: { latitude: number; longitude: number } | null,
   ) => {
+    setPlaceFormVersion((version) => version + 1);
     if (!place) {
+      setStandaloneCoverUrl(null);
       const nextCoords = coords ?? center;
       setPlaceForm({
         ...DEFAULT_PLACE_FORM,
@@ -345,15 +342,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       description: place.description ?? '',
       openingHours: place.openingHours ?? '',
       specialNotes: place.specialNotes ?? '',
-      tags: place.tags.join(', '),
+      tags: place.tags,
       visibility: place.visibility ?? 'public',
     });
-    setPlacePhotoUrls(place.photoUrls);
-    setPlaceCoverMediaId(place.coverMediaId ?? null);
-    setPlacePhotoMediaIds(place.photoMediaIds);
-    setPlaceExternalCoverImageUrl(getExternalPlaceCoverImageUrl(place));
-    setPlaceExternalPhotoUrls(getExternalPlacePhotoUrls(place));
-    setNewPlaceFiles([]);
+    syncPlacePhotos(place);
   };
 
   const loadTravelData = async (
@@ -433,15 +425,20 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   }, []);
 
   const openCreateEditor = (coords: { latitude: number; longitude: number }) => {
+    editorSession.current++;
     setPicking(false);
     setSelectedPlaceId(null);
     setDraftPosition(coords);
     setEditorMode('create');
     setReviewComposerOpen(false);
     syncPlaceForm(null, coords);
+    void addressLookup.lookup(coords.latitude, coords.longitude);
   };
 
   const openResolvedCreateEditor = (resolved: Pick<TravelMapLinkResolutionInterface, 'name' | 'latitude' | 'longitude' | 'address' | 'openingHours' | 'primaryType' | 'coverImageUrl'>) => {
+    editorSession.current++;
+    addressLookup.reset();
+    setPlaceFormVersion((version) => version + 1);
     const coords = {
       latitude: resolved.latitude,
       longitude: resolved.longitude,
@@ -460,8 +457,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       longitude: coords.longitude.toFixed(6),
       address: resolved.address ?? '',
       openingHours: resolved.openingHours ?? '',
-      category: mapPrimaryTypeToCategory(resolved.primaryType),
+      category: mapPlaceCategory(resolved.primaryType),
     });
+    if (!resolved.address?.trim()) void addressLookup.lookup(coords.latitude, coords.longitude);
+    setStandaloneCoverUrl(null);
     setPlacePhotoUrls(resolved.coverImageUrl ? [resolved.coverImageUrl] : []);
     setPlaceCoverMediaId(null);
     setPlacePhotoMediaIds([]);
@@ -471,6 +470,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   };
 
   const openEditEditor = async (placeId: string) => {
+    const session = ++editorSession.current;
+    addressLookup.reset();
     setPicking(false);
     setDraftPosition(null);
     setEditorMode('edit');
@@ -478,6 +479,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setSelectedPlaceId(placeId);
     try {
       const detail = await getTravelPlace(placeId);
+      if (session !== editorSession.current) return false;
       setPlaces((prev) =>
         prev.map((place) => (place.id === detail.id ? detail : place)),
       );
@@ -499,6 +501,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   };
 
   const dismissEditor = () => {
+    editorSession.current++;
+    addressLookup.reset();
     setEditorMode(null);
     setDraftPosition(null);
     setSelectedPlaceId(null);
@@ -715,17 +719,23 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   };
 
   const removePlacePhoto = (photoIndex: number) => {
+    if (standaloneCoverUrl && photoIndex === 0) {
+      setStandaloneCoverUrl(null);
+      setPlaceCoverMediaId(placePhotoMediaIds[0] ?? null);
+      if (!placePhotoMediaIds.length && !placeExternalCoverImageUrl) setPlaceExternalCoverImageUrl(placeExternalPhotoUrls[0] ?? null);
+      return;
+    }
+    if (standaloneCoverUrl) photoIndex -= 1;
     const removedMediaId = placePhotoMediaIds[photoIndex];
-    const externalPhotoIndex = photoIndex - placePhotoMediaIds.length;
     const removedExternalUrl =
-      externalPhotoIndex >= 0
-        ? placeExternalPhotoUrls[externalPhotoIndex]
+      photoIndex >= placePhotoMediaIds.length
+        ? placePhotoUrls[photoIndex]
         : undefined;
     const nextMediaIds = removedMediaId
       ? placePhotoMediaIds.filter((_, index) => index !== photoIndex)
       : placePhotoMediaIds;
     const nextExternalUrls = removedExternalUrl
-      ? placeExternalPhotoUrls.filter((_, index) => index !== externalPhotoIndex)
+      ? placeExternalPhotoUrls.filter((url) => url !== removedExternalUrl)
       : placeExternalPhotoUrls;
 
     setPlacePhotoUrls((prev) =>
@@ -757,9 +767,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       const mergedPhotoMediaIds = [...placePhotoMediaIds, ...uploadedMediaIds];
       const coverMediaId =
         placeCoverMediaId ??
-        (editorMode === 'create' || !placeExternalCoverImageUrl
-          ? mergedPhotoMediaIds[0]
-          : null) ??
+        (!placeExternalCoverImageUrl ? mergedPhotoMediaIds[0] : null) ??
         null;
 
       const payload: TravelPlaceRequestInterface = {
@@ -772,10 +780,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         description: placeForm.description || undefined,
         openingHours: placeForm.openingHours || undefined,
         specialNotes: placeForm.specialNotes || undefined,
-        tags: placeForm.tags
-          .split(',')
-          .map((value) => value.trim())
-          .filter(Boolean),
+        tags: placeForm.tags,
         visibility: placeForm.visibility,
         coverMediaId,
         photoMediaIds: mergedPhotoMediaIds,
@@ -788,6 +793,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           ? await updateTravelPlace(selectedPlaceId, payload)
           : await createTravelPlace(payload);
 
+      syncPlacePhotos(place);
       setSelectedPlaceId(place.id);
       setEditorMode('edit');
       setDraftPosition(null);
@@ -1001,6 +1007,25 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     <div className="space-y-3 pt-3">
       {editorMode !== 'edit' || canManageSelectedPlace ? (
       <fieldset className="space-y-3">
+      <PlacePhotoStrip
+        existingUrls={standaloneCoverUrl ? [standaloneCoverUrl, ...placePhotoUrls] : placePhotoUrls}
+        files={newPlaceFiles}
+        placeName={placeForm.name}
+        onFilesAdd={(files) => {
+          setNewPlaceFiles((current) => [...current, ...files]);
+          setError(null);
+        }}
+        onExistingRemove={removePlacePhoto}
+        onFileRemove={(fileIndex) => {
+          setNewPlaceFiles((current) => current.filter((_, index) => index !== fileIndex));
+        }}
+        onOpen={(images, index) => setPhotoViewer({
+          images,
+          index,
+          title: placeForm.name || '장소 사진',
+        })}
+        onPaste={(event) => appendClipboardImages(event, setNewPlaceFiles)}
+      />
       <div>
         <div className="grid grid-cols-2 gap-2.5">
           <label className="col-span-2 text-sm text-white/75">
@@ -1066,14 +1091,22 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
       <div className="grid gap-2.5">
 
-        <label className="text-sm text-white/60">
-          주소
-          <input
-            className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-            value={placeForm.address}
-            onChange={(event) => setPlaceForm((prev) => ({ ...prev, address: event.target.value }))}
-          />
-        </label>
+        <div className="text-sm text-white/60">
+          <label htmlFor="place-street-address">주소</label>
+          <div className="mt-1 flex items-center gap-1">
+            <input id="place-street-address" className="min-w-0 flex-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-white"
+              value={placeForm.address}
+              onChange={(event) => { addressLookup.reset(); setPlaceForm((prev) => ({ ...prev, address: event.target.value })); }} />
+            {!placeForm.address.trim() && <button type="button" className="travel-icon" aria-label="좌표로 주소 찾기" title="좌표로 주소 찾기" disabled={addressLookup.status === 'loading'}
+              onClick={() => void addressLookup.lookup(Number(placeForm.latitude), Number(placeForm.longitude))}>
+              {addressLookup.status === 'loading' ? <LoaderCircle size={16} className="animate-spin" /> : <LocateFixed size={16} />}
+            </button>}
+          </div>
+          {addressLookup.status !== 'idle' && <small role="status" className="text-xs text-white/60">{{
+            loading: '주소 조회 중', found: '좌표 기준 주소', empty: '주소를 찾을 수 없습니다.', error: '주소 조회에 실패했습니다.',
+          }[addressLookup.status]}{addressLookup.status === 'found' &&
+            <> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a></>}</small>}
+        </div>
 
         <label className="text-sm text-white/60">
           운영시간
@@ -1102,72 +1135,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           />
         </label>
 
-        <label className="text-sm text-white/60">
-          태그
-          <input
-            className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-            value={placeForm.tags}
-            onChange={(event) => setPlaceForm((prev) => ({ ...prev, tags: event.target.value }))}
-          />
-        </label>
-
-        <label
-          className="rounded-xl border border-dashed border-white/10 bg-white/[0.03] p-3 text-sm text-white/60 outline-none transition focus:border-sky-300/45 focus:bg-sky-300/5"
-          tabIndex={0}
-          onPaste={(event) => appendClipboardImages(event, setNewPlaceFiles)}
-        >
-          장소 사진 업로드
-          <input
-            type="file"
-            multiple
-            accept="image/*"
-            className="mt-2 block w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white file:mr-3 file:rounded-full file:border-0 file:bg-white file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-950"
-            onChange={(event) =>
-              setNewPlaceFiles(Array.from(event.target.files ?? []))
-            }
-          />
-        </label>
+        <TagEditor key={placeFormVersion} tags={placeForm.tags} onChange={(tags) => setPlaceForm((prev) => ({ ...prev, tags }))} />
       </div>
 
-      {(placePhotoUrls.length || newPlaceFiles.length) ? (
-        <div className="space-y-3">
-          <div className="grid grid-cols-3 gap-2.5">
-            {placePhotoUrls.map((url, index) => (
-              <div key={`${url}-${index}`} className="space-y-2">
-                <button
-                  type="button"
-                  className="aspect-square rounded-xl border border-white/10 bg-cover bg-center"
-                  style={{ backgroundImage: `url(${url})` }}
-                  onClick={() => setPhotoViewer({
-                    images: placePhotoUrls,
-                    index,
-                    title: placeForm.name || '장소 사진',
-                  })}
-                  aria-label={`${placeForm.name || '장소'} 사진 ${index + 1} 크게 보기`}
-                />
-                <button
-                  type="button"
-                  className="w-full rounded-full border border-white/10 px-3 py-1 text-xs text-white/65"
-                  onClick={() => removePlacePhoto(index)}
-                >
-                  제거
-                </button>
-              </div>
-            ))}
-            {newPlaceFiles.map((file) => (
-              <div
-                key={`${file.name}-${file.size}`}
-                className="flex aspect-square items-end rounded-xl border border-dashed border-sky-300/30 bg-sky-400/5 p-2.5 text-xs text-sky-100"
-              >
-                {file.name}
-              </div>
-            ))}
-          </div>
-        </div>
-      ) : null}
-
       <div className="flex flex-wrap gap-2">
-        <Button onClick={() => void handlePlaceSubmit()} disabled={isSaving}>
+        <Button onClick={() => void handlePlaceSubmit()} disabled={isSaving || addressLookup.status === 'loading'}>
           {editorMode === 'edit' ? '장소 저장' : '장소 등록'}
         </Button>
       </div>

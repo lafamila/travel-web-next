@@ -4,6 +4,7 @@
 import { useMemo, useState } from "react";
 import { ExternalLink, Link2, MapPinPlus, Save } from "lucide-react";
 import { getTravelImportAssetThumbnailUrl } from "@/lib/api";
+import { TagEditor } from "@/components/ui/TagEditor";
 import {
   TRAVEL_IMPORT_DECISIONS,
   TRAVEL_PLACE_CATEGORIES,
@@ -36,7 +37,7 @@ export function ImportUnassignedInspector({ selectedAssets, clusters, places, bu
   const [description, setDescription] = useState("");
   const [openingHours, setOpeningHours] = useState("");
   const [specialNotes, setSpecialNotes] = useState("");
-  const [tags, setTags] = useState("");
+  const [tags, setTags] = useState<string[]>([]);
   const [category, setCategory] = useState<TravelImportClusterInterface["category"]>("other");
   const [visibility, setVisibility] = useState<"public" | "private">("public");
   const [latitude, setLatitude] = useState("");
@@ -86,7 +87,7 @@ export function ImportUnassignedInspector({ selectedAssets, clusters, places, bu
     description: description.trim() || null,
     openingHours: openingHours.trim() || null,
     specialNotes: specialNotes.trim() || null,
-    tags: tags.split(",").map((tag) => tag.trim()).filter(Boolean),
+    tags,
     visibility,
     latitude: Number(latitude),
     longitude: Number(longitude),
@@ -123,7 +124,7 @@ export function ImportUnassignedInspector({ selectedAssets, clusters, places, bu
             <label className="span-2">설명<textarea rows={3} value={description} onChange={(event) => setDescription(event.target.value)} /></label>
             <label className="span-2">운영시간<textarea rows={2} value={openingHours} onChange={(event) => setOpeningHours(event.target.value)} /></label>
             <label className="span-2">특이사항<textarea rows={3} value={specialNotes} onChange={(event) => setSpecialNotes(event.target.value)} /></label>
-            <label className="span-2">태그<input value={tags} placeholder="쉼표로 구분" onChange={(event) => setTags(event.target.value)} /></label>
+            <TagEditor tags={tags} onChange={setTags} />
             <label>카테고리<select value={category} onChange={(event) => setCategory(event.target.value as typeof category)}>{TRAVEL_PLACE_CATEGORIES.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
             <label>공개 범위<select value={visibility} onChange={(event) => setVisibility(event.target.value as typeof visibility)}>{TRAVEL_VISIBILITY_OPTIONS.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}</select></label>
             <label>위도<input type="number" step="any" value={latitude} onChange={(event) => setLatitude(event.target.value)} /></label>

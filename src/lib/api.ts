@@ -255,6 +255,11 @@ export function getRegionRecommendations(latitude: number, longitude: number, ra
   return fetchJson<TravelDiscoveredPlace[]>(`/places/region-recommendations?${params}`, { signal }, "지역 추천을 불러오지 못했습니다.");
 }
 
+export function reverseTravelAddress(latitude: number, longitude: number, signal: AbortSignal) {
+  const params = new URLSearchParams({ lat: String(latitude), lng: String(longitude) });
+  return fetchJson<{ address: string | null }>(`/places/reverse-address?${params}`, { signal }, "주소를 찾지 못했습니다.");
+}
+
 export async function uploadTravelFiles(files: File[], folder: string): Promise<TravelUploadedFileInterface[]> {
   const body = new FormData();
   files.forEach((file) => body.append("files", file));

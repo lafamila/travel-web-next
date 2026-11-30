@@ -13,6 +13,7 @@
 - 전 세계 벡터 지도 전환과 줌 단계별 행정 경계
 - 지도 지명은 한글이 있으면 한글을 우선 표기하며, 국내 시·도와 시·군·구 이름은 행정 경계 표시와 함께 전환됩니다.
 - 저장 장소 마커를 사진 또는 카테고리별 색·아이콘으로 표시할 수 있습니다.
+- 장소 등록·수정 시 맨 위의 + 타일로 사진을 선택하거나 드롭하면 번호가 붙은 미리보기가 나타납니다. 태그는 쉼표로 구분해 Enter로 추가하고 클릭해 수정합니다.
 - 공항 표시를 켜면 정기편 공항이 줌에 따라 묶여 표시되고, 확대하면 다른 공항도 볼 수 있습니다.
 - 개인 코스 export/import/조회/삭제 구현 보존. 현재 UI에는 표시하지 않음
 - 사용자 검색, 친구 요청, 수락·거절, 요청 현황, 친구 삭제
@@ -64,12 +65,12 @@ MapLibre로 OpenFreeMap Positron과 대체 지도인 VersaTiles를 렌더링합�
 
 지역 선택은 줌 4 미만에서 국가, 4 이상에서 광역, 7 이상에서 기초 행정구역을 사용합니다. 국내는 위 SGIS 기반 폴리곤을 사용하고, 해외는 [geoBoundaries gbOpen](https://www.geoboundaries.org/)의 고정 버전에서 필요한 국가와 단계만 불러옵니다. 국가별 원자료와 라이선스는 선택한 영역에 표시됩니다. 필요한 단계가 없는 지역에서는 선택할 수 없음을 표시합니다.
 
-Travel API는 NOL의 공개 장소와 리뷰를 토대로 후보를 반환합니다. 넓은 지역에서는 클릭 지점 주변 최대 50km와 지역명 검색을 조합합니다. 웹은 좌표가 선택 폴리곤 내부에 있는 후보만 남기고 한 페이지에 8곳씩 목록과 지도에 표시합니다. 추천 번호를 누르면 새 장소 등록 양식이 열립니다.
+Travel API는 NOL의 공개 장소와 리뷰를 토대로 후보를 반환합니다. 넓은 지역에서는 클릭 지점 주변 최대 50km와 지역명 검색을 조합합니다. 선택 구역 안의 모든 추천 장소를 지도에 표시하고 목록은 페이지당 8곳씩 보여줍니다. 지도 마커에는 순번과 함께 사진 또는 카테고리 핀이 표시됩니다. 마커를 누르면 해당 목록 페이지로 이동하고 등록 양식이 열립니다. 주소가 없는 장소를 선택하면 좌표로 주소를 한 번 조회하며 사용자가 수정할 수 있습니다.
 
 Frontend가 사용하는 travel API 경로:
 
 - Session: `/session/oidc/start`, `/session/me`, `/session/logout`, `/session/service-application`
-- Places: `/places`, `/places/discover`, `/places/region-recommendations`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
+- Places: `/places`, `/places/discover`, `/places/reverse-address`, `/places/region-recommendations`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
 - Courses: `/courses`, `/courses/:id`, `/courses/export`, `/courses/import`
 - Friends: `/friends/search`, `/friends`, `/friends/requests`, `/friends/requests/incoming`, `/friends/requests/outgoing`, `/friends/requests/:id/accept`, `/friends/requests/:id/reject`, `/friends/:accountId`
 - Imports: `/imports`, `/imports/:id`, `/imports/:id/files`, `/imports/:id/process`, asset/cluster PATCH, cluster merge/split, `/imports/:id/validate`, `/imports/:id/publish`, `/imports/:id/manifest`, asset preview
