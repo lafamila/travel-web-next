@@ -1,0 +1,143 @@
+import {
+  Marker,
+  type GeoJSONSource,
+  type Map as MapLibreMap,
+} from 'maplibre-gl';
+import type { TravelDiscoveredPlace } from './types';
+
+const SOURCE_ID = 'travel-region-selection';
+const FILL_LAYER_ID = `${SOURCE_ID}-fill`;
+const OUTLINE_LAYER_ID = `${SOURCE_ID}-outline`;
+
+type RegionGeometry = GeoJSON.Polygon | GeoJSON.MultiPolygon;
+type CandidateClickHandler = (place: TravelDiscoveredPlace, event: MouseEvent) => void;
+
+function feature(geometry: RegionGeometry): GeoJSON.Feature<RegionGeometry> {
+  return { type: 'Feature', properties: {}, geometry };
+}
+
+function firstLabelLayer(map: MapLibreMap) {
+  return map.getStyle().layers.find((layer) => layer.type === 'symbol')?.id;
+}
+
+function addRegionLayers(map: MapLibreMap, geometry: RegionGeometry) {
+  if (!map.getSource(SOURCE_ID)) {
+    map.addSource(SOURCE_ID, {
+      type: 'geojson',
+      data: feature(geometry),
+    });
+  } else {
+    map.getSource<GeoJSONSource>(SOURCE_ID)?.setData(feature(geometry));
+  }
+
+  const beforeId = firstLabelLayer(map);
+  if (!map.getLayer(FILL_LAYER_ID)) {
+    map.addLayer({
+      id: FILL_LAYER_ID,
+      type: 'fill',
+      source: SOURCE_ID,
+      paint: {
+        'fill-color': '#2f8876',
+        'fill-opacity': 0.18,
+      },
+    }, beforeId);
+  }
+  if (!map.getLayer(OUTLINE_LAYER_ID)) {
+    map.addLayer({
+      id: OUTLINE_LAYER_ID,
+      type: 'line',
+      source: SOURCE_ID,
+      paint: {
+        'line-color': '#176e60',
+        'line-opacity': 0.95,
+        'line-width': 2.5,
+      },
+    }, beforeId);
+  }
+}
+
+function removeRegionLayers(map: MapLibreMap) {
+  if (!map.getStyle()?.layers.length) return;
+  if (map.getLayer(OUTLINE_LAYER_ID)) map.removeLayer(OUTLINE_LAYER_ID);
+  if (map.getLayer(FILL_LAYER_ID)) map.removeLayer(FILL_LAYER_ID);
+  if (map.getSource(SOURCE_ID)) map.removeSource(SOURCE_ID);
+}
+
+function candidateElement(place: TravelDiscoveredPlace, index: number, onClick: CandidateClickHandler) {
+  const element = document.createElement('button');
+  element.type = 'button';
+  element.className = 'travel-region-candidate';
+  element.dataset.regionPlaceId = place.id;
+  element.setAttribute('aria-label', `${index + 1}. ${place.name}`);
+  element.title = place.name;
+
+  const number = document.createElement('span');
+  number.className = 'travel-region-candidate__number';
+  number.textContent = String(index + 1);
+  element.append(number);
+  const selectCandidate = (event: MouseEvent) => {
+    event.stopPropagation();
+    onClick(place, event);
+  };
+  element.addEventListener('click', selectCandidate);
+  element.addEventListener('contextmenu', (event) => {
+    if (!event.metaKey && !event.ctrlKey) return;
+    event.preventDefault();
+    selectCandidate(event);
+  });
+  return element;
+}
+
+export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: CandidateClickHandler) {
+  let geometry: RegionGeometry | null = null;
+  let places: TravelDiscoveredPlace[] = [];
+  let startIndex = 0;
+  let markers: Marker[] = [];
+  let disposed = false;
+
+  function removeMarkers() {
+    markers.forEach((marker) => marker.remove());
+    markers = [];
+  }
+
+  function renderMarkers() {
+    removeMarkers();
+    if (!geometry || disposed) return;
+    markers = places.map((place, index) => new Marker({
+      element: candidateElement(place, startIndex + index, onCandidateClick),
+      anchor: 'center',
+    })
+      .setLngLat([place.longitude, place.latitude])
+      .addTo(map));
+  }
+
+  function refreshStyle() {
+    if (disposed || !geometry || !map.getStyle()?.layers.length) return;
+    addRegionLayers(map, geometry);
+  }
+
+  map.on('style.load', refreshStyle);
+
+  return {
+    setData(nextGeometry: RegionGeometry | null, nextPlaces: TravelDiscoveredPlace[], nextStart: number) {
+      startIndex = nextStart;
+      geometry = nextGeometry;
+      places = nextPlaces;
+      if (!geometry) {
+        removeMarkers();
+        removeRegionLayers(map);
+        return;
+      }
+      refreshStyle();
+      renderMarkers();
+    },
+    dispose() {
+      disposed = true;
+      map.off('style.load', refreshStyle);
+      removeMarkers();
+      removeRegionLayers(map);
+      geometry = null;
+      places = [];
+    },
+  };
+}

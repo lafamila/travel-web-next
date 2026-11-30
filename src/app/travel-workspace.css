@@ -43,6 +43,20 @@ body {
 .travel-search input { flex: 1; min-width: 0; outline: none; font-size: 13px; color: var(--travel-text); }
 .travel-search input::placeholder { color: var(--travel-muted); }
 .travel-search .travel-icon { width: 28px; height: 28px; border-color: transparent; }
+.travel-search select { flex: none; max-width: 62px; padding: 4px 2px; color: var(--travel-accent); background: var(--travel-base); border-right: 1px solid var(--travel-border); font-size: 12px; }
+.travel-region-heading { display: flex; align-items: center; gap: 8px; padding: 5px 4px; color: var(--travel-accent); }
+.travel-region-heading > div { min-width: 0; flex: 1; }
+.travel-region-heading small, .travel-region-heading strong { display: block; }
+.travel-region-heading small { color: var(--travel-muted); font-size: 11px; }
+.travel-region-heading strong { font-size: 14px; overflow-wrap: anywhere; }
+.travel-discovery-footer { gap: 10px; }
+.travel-discovery-footer > a:first-child { flex: none; }
+.travel-region-credit { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; }
+.travel-region-loading { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 14px 0; font-size: 12px; color: var(--travel-muted); }
+.travel-region-candidate { z-index: 2; display: grid; place-items: center; width: 34px; height: 34px; border: 0; background: transparent; }
+.travel-region-candidate__number { display: grid; place-items: center; min-width: 24px; height: 24px; padding: 0 4px; border: 2px solid white; border-radius: 50%; background: #176453; color: white; font: 650 12px/1 system-ui, sans-serif; box-shadow: 0 1px 5px #183e4280; }
+.travel-region-candidate:is(:hover, :focus-visible) { z-index: 5; }
+.travel-region-candidate:is(:hover, :focus-visible) .travel-region-candidate__number { background: #113c35; }
 .travel-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)) 32px; gap: 5px; }
 .travel-filters select { min-width: 0; padding-inline: 6px; border: 1px solid var(--travel-border); border-radius: var(--travel-radius); background: var(--travel-base); font-size: 12px; color: var(--travel-text); }
 .travel-active-filters { display: flex; gap: 4px; min-width: 0; }
@@ -68,8 +82,12 @@ body {
 .travel-map-pane .travel-map { position: absolute; inset: 0; }
 .travel-map-placeholder { position: absolute; inset: 0; display: grid; place-items: center; color: #315e56; }
 .travel-map-picking .maplibregl-canvas-container { cursor: crosshair; }
-.travel-map-actions { position: absolute; z-index: 11; top: 12px; left: 12px; display: flex; align-items: center; gap: 5px; }
+.travel-map-actions { position: absolute; z-index: 11; top: 12px; left: 12px; display: flex; flex-wrap: wrap; max-width: calc(100% - 24px); align-items: center; gap: 5px; }
 .travel-map-actions button { box-shadow: 0 2px 8px #1428322e; }
+.travel-region-pick { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 8px; border: 1px solid var(--travel-border); border-radius: var(--travel-radius); background: var(--travel-panel); color: var(--travel-text); font-size: 12px; }
+.travel-region-pick[aria-pressed="true"] { border-color: var(--travel-accent); color: var(--travel-accent); }
+.travel-map-region-picking .maplibregl-canvas-container { cursor: crosshair; }
+@media (max-width: 370px) { .travel-region-pick { width: 32px; justify-content: center; padding: 0; } .travel-region-pick span { display: none; } }
 .travel-map-actions .travel-icon[aria-pressed="true"] { color: var(--travel-accent); border-color: #5fa291; }
 .travel-map-actions .travel-add { background: var(--travel-accent); border-color: #74d9bf; color: #14352e; }
 .travel-map-actions .travel-add:hover:enabled, .travel-map-actions .travel-add[aria-pressed="true"] { background: #1e5346; color: #e8fff7; }

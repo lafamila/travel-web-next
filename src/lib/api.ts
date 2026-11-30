@@ -1,5 +1,6 @@
 import { TRAVEL_API_BASE_URL } from "./constants";
 import type {
+  DiscoveryProvider,
   TravelMapLinkResolutionInterface,
   TravelDiscoveredPlace,
   TravelAccountInterface,
@@ -236,13 +237,22 @@ export const restoreTravelPlace = (id: string) => fetchJson<TravelPlaceInterface
 export const createTravelReview = (id: string, data: TravelReviewRequestInterface) => fetchJson<TravelReviewInterface>(`/places/${id}/reviews`, { method: "POST", body: JSON.stringify(data) }, "후기를 저장하지 못했습니다.");
 export const resolveTravelMapLink = (url: string) => fetchJson<TravelMapLinkResolutionInterface>("/places/resolve-map-link", { method: "POST", body: JSON.stringify({ url }) }, "지도 링크를 처리하지 못했습니다.");
 
-export function discoverTravelPlaces(query: string, origin?: { latitude: number; longitude: number }) {
-  const params = new URLSearchParams({ q: query });
-  if (origin) {
-    params.set("lat", String(origin.latitude));
-    params.set("lng", String(origin.longitude));
+export function discoverTravelPlaces(query: string, options: {
+  latitude?: number; longitude?: number; provider?: DiscoveryProvider; offset?: number; signal?: AbortSignal;
+} = {}) {
+  const params = new URLSearchParams({ q: query, provider: options.provider ?? "photon" });
+  if (options.offset) params.set("offset", String(options.offset));
+  if (options.latitude !== undefined && options.longitude !== undefined) {
+    params.set("lat", String(options.latitude));
+    params.set("lng", String(options.longitude));
   }
-  return fetchJson<TravelDiscoveredPlace[]>(`/places/discover?${params}`, undefined, "지도에서 장소를 찾지 못했습니다.");
+  return fetchJson<TravelDiscoveredPlace[]>(`/places/discover?${params}`, { signal: options.signal }, "지도에서 장소를 찾지 못했습니다.");
+}
+
+export function getRegionRecommendations(latitude: number, longitude: number, radiusKm: number, signal: AbortSignal, areaName?: string) {
+  const params = new URLSearchParams({ lat: String(latitude), lng: String(longitude), radiusKm: String(radiusKm) });
+  if (areaName) params.set("areaName", areaName);
+  return fetchJson<TravelDiscoveredPlace[]>(`/places/region-recommendations?${params}`, { signal }, "지역 추천을 불러오지 못했습니다.");
 }
 
 export async function uploadTravelFiles(files: File[], folder: string): Promise<TravelUploadedFileInterface[]> {

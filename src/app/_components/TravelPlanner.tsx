@@ -20,6 +20,7 @@ import {
   LockKeyhole,
   MapPin,
   MapPinPlus,
+  MapPinned,
   PanelLeftClose,
   PanelLeftOpen,
   Plane,
@@ -31,13 +32,12 @@ import {
 } from 'lucide-react';
 import { DeletedPlacesModal } from './DeletedPlacesModal';
 import { ImageGalleryModal } from './ImageGalleryModal';
+import { usePlaceDiscovery } from './usePlaceDiscovery';
 import {
-  ApiError,
   createTravelPlace,
   createTravelReview,
   deleteTravelCourse,
   deleteTravelPlace,
-  discoverTravelPlaces,
   exportTravelCourse,
   getTravelCourse,
   getTravelCourses,
@@ -52,7 +52,7 @@ import type {
   TravelCourseExportResponseInterface,
   TravelCourseImportPayloadInterface,
   TravelCourseInterface,
-  TravelDiscoveredPlace,
+  DiscoveryProvider,
   TravelAccountInterface,
   TravelMapLinkResolutionInterface,
   TravelPlaceCategory,
@@ -128,6 +128,8 @@ function normalizePlaceName(value: string) {
 
 function mapPrimaryTypeToCategory(primaryType: string | null | undefined): TravelPlaceCategory {
   if (!primaryType) return 'other';
+  const category = TRAVEL_PLACE_CATEGORIES.find(({ value }) => value === primaryType);
+  if (category) return category.value;
   const normalized = primaryType.toLowerCase().replace(/[\s-]/g, '_');
   return PRIMARY_TYPE_TO_CATEGORY[normalized] ?? 'other';
 }
@@ -234,9 +236,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [placePage, setPlacePage] = useState(1);
   const [listMode, setListMode] = useState<'saved' | 'discover'>('saved');
   const [discoveryQuery, setDiscoveryQuery] = useState('');
-  const [discoveryResults, setDiscoveryResults] = useState<TravelDiscoveredPlace[] | null>(null);
-  const [isDiscovering, setIsDiscovering] = useState(false);
-  const [discoveryError, setDiscoveryError] = useState<string | null>(null);
+  const discovery = usePlaceDiscovery();
+  const [regionPicking, setRegionPicking] = useState(false);
   const [boundaries, setBoundaries] = useState(true);
   const [airportLayer, setAirportLayer] = useState(false);
   const [markerMode, setMarkerMode] = useState<PlaceMarkerMode>('thumbnail');
@@ -670,22 +671,22 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     }
   };
 
-  const handleDiscovery = async () => {
-    const query = discoveryQuery.trim();
-    if (query.length < 2 || isDiscovering) return;
-    setIsDiscovering(true);
-    setDiscoveryError(null);
-    setDiscoveryResults(null);
-    try {
-      setDiscoveryResults(await discoverTravelPlaces(query));
-    } catch (searchError) {
-      setDiscoveryError(searchError instanceof ApiError && searchError.status === 429
-        ? '검색 요청이 많습니다. 잠시 후 다시 시도하세요.'
-        : '장소 검색에 실패했습니다. 잠시 후 다시 시도하세요.');
-    } finally {
-      setIsDiscovering(false);
-    }
+  const handleRegionPick = (coords: { latitude: number; longitude: number }, zoom: number) => {
+    setRegionPicking(false);
+    setPicking(false);
+    setPlacesOpen(true);
+    setListMode('discover');
+    void discovery.selectRegion({ ...coords, zoom });
   };
+
+  useEffect(() => {
+    if (!regionPicking) return;
+    const cancelSelection = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setRegionPicking(false);
+    };
+    window.addEventListener('keydown', cancelSelection);
+    return () => window.removeEventListener('keydown', cancelSelection);
+  }, [regionPicking]);
 
   useEffect(() => {
     if (editorMode) editorRef.current?.focus();
@@ -1488,11 +1489,21 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         </button>
       </div>
       <div className="travel-list-tabs" aria-label="검색 범위">
-        <button type="button" aria-pressed={listMode === 'saved'} onClick={() => setListMode('saved')}><MapPin size={15} /> 저장한 장소</button>
+        <button type="button" aria-pressed={listMode === 'saved'} onClick={() => { setListMode('saved'); discovery.reset(); setRegionPicking(false); }}><MapPin size={15} /> 저장한 장소</button>
         <button type="button" aria-pressed={listMode === 'discover'} onClick={() => setListMode('discover')}><Globe size={15} /> 새 장소 찾기</button>
       </div>
-      <form className="travel-search" onSubmit={(event) => { event.preventDefault(); void (listMode === 'saved' ? handleLookup() : handleDiscovery()); }}>
+      {listMode === 'discover' && discovery.click ? (
+        <div className="travel-region-heading">
+          <MapPinned size={17} aria-hidden="true" />
+          <div><small>지역 추천 · 리뷰 기준</small><strong>{discovery.region?.name || '선택한 지역'}</strong></div>
+          <button type="button" className="travel-icon" title="지역 선택 해제" aria-label="지역 선택 해제" onClick={discovery.reset}><X size={16} /></button>
+        </div>
+      ) : (
+      <form className="travel-search" onSubmit={(event) => { event.preventDefault(); void (listMode === 'saved' ? handleLookup() : discovery.search(discoveryQuery)); }}>
         <Search size={16} aria-hidden="true" />
+        {listMode === 'discover' && <select aria-label="장소 검색 출처" value={discovery.provider} onChange={(e) => discovery.changeProvider(e.target.value as DiscoveryProvider)}>
+          <option value="nol">NOL</option><option value="photon">OSM</option>
+        </select>}
         <input
           aria-label={listMode === 'saved' ? '저장한 장소 검색' : '지도 장소 검색'}
           maxLength={listMode === 'discover' ? 120 : undefined}
@@ -1500,10 +1511,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           value={listMode === 'saved' ? lookupQuery : discoveryQuery}
           onChange={(event) => listMode === 'saved' ? setLookupQuery(event.target.value) : setDiscoveryQuery(event.target.value)}
         />
-        <button type="submit" className="travel-icon" title="검색" aria-label="검색" disabled={listMode === 'saved' ? isResolving : isDiscovering || discoveryQuery.trim().length < 2}>
-          {((listMode === 'saved' && isResolving) || (listMode === 'discover' && isDiscovering)) ? <LoaderCircle size={16} className="animate-spin" /> : <ChevronRight size={18} />}
+        <button type="submit" className="travel-icon" title="검색" aria-label="검색" disabled={listMode === 'saved' ? isResolving : discovery.busy || discoveryQuery.trim().length < 2}>
+          {((listMode === 'saved' && isResolving) || (listMode === 'discover' && discovery.busy)) ? <LoaderCircle size={16} className="animate-spin" /> : <ChevronRight size={18} />}
         </button>
-      </form>
+      </form>)}
 
       {listMode === 'saved' ? (
         <>
@@ -1551,18 +1562,34 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         </>
       ) : (
         <>
-          <div className="travel-place-list" aria-label="지도 검색 결과" aria-busy={isDiscovering}>
-            {discoveryError && <p className="travel-list-state travel-list-error" role="alert">{discoveryError}</p>}
-            {discoveryResults?.length === 0 && <p className="travel-list-state" role="status">검색 결과가 없습니다.</p>}
-            {discoveryResults?.map((result) => (
+          <div className="travel-place-list" aria-label={discovery.click ? '지역 추천 목록' : '지도 검색 결과'} aria-busy={discovery.busy}>
+            {discovery.click && discovery.busy && <p className="travel-region-loading" role="status"><LoaderCircle size={15} className="animate-spin" />{discovery.region ? '추천 장소 검색 중' : '행정 경계 확인 중'}</p>}
+            {discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error} {discovery.click && <button type="button" className="underline" onClick={() => discovery.click && void discovery.selectRegion(discovery.click)}>다시 시도</button>}</p>}
+            {discovery.results?.length === 0 && <p className="travel-list-state" role="status">{discovery.region ? '이 구역의 추천 장소가 없습니다.' : '검색 결과가 없습니다.'}</p>}
+            {(discovery.region ? discovery.regionPlaces : discovery.results)?.map((result, index) => (
               <button type="button" className="travel-place-row" key={result.id} onClick={() => openResolvedCreateEditor(result)} aria-label={`${result.name} 등록`}>
-                <span className="travel-place-thumb"><MapPin size={18} /></span>
-                <span className="travel-place-meta"><strong>{result.name}</strong><small>{result.address}</small></span>
+                <span className="travel-place-thumb">{discovery.region ? discovery.regionStart + index + 1 : <MapPin size={18} />}</span>
+                <span className="travel-place-meta"><strong>{result.name}</strong><small>{[result.address || result.areaName, result.reviewCount && result.rating ? `★ ${result.rating.toFixed(1)} (${result.reviewCount})` : null].filter(Boolean).join(' · ')}</small></span>
                 <MapPinPlus className="travel-row-end" size={17} />
               </button>
             ))}
           </div>
-          <div className="travel-pagination"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a></div>
+          {discovery.region && discovery.regionPageCount > 1 && (
+            <div className="travel-pagination" aria-label="지역 추천 페이지">
+              <span>{discovery.results?.length}곳</span>
+              <div>
+                <button type="button" className="travel-icon" aria-label="이전 추천 페이지" disabled={discovery.regionPage <= 1} onClick={() => discovery.setRegionPage(discovery.regionPage - 1)}><ChevronLeft size={16} /></button>
+                <span>{discovery.regionPage} / {discovery.regionPageCount}</span>
+                <button type="button" className="travel-icon" aria-label="다음 추천 페이지" disabled={discovery.regionPage >= discovery.regionPageCount} onClick={() => discovery.setRegionPage(discovery.regionPage + 1)}><ChevronRight size={16} /></button>
+              </div>
+            </div>
+          )}
+          <div className="travel-pagination travel-discovery-footer">{discovery.click || discovery.provider === 'nol'
+            ? <a href="https://nol.yanolja.com/" target="_blank" rel="noreferrer">{discovery.click ? 'NOL 장소 데이터' : 'NOL'}</a>
+            : <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>}
+            {discovery.region && <a className="travel-region-credit" href={discovery.region.license.url} target="_blank" rel="noreferrer" title={discovery.region.license.name}>{discovery.region.attribution}</a>}
+            {discovery.nextPage?.query === discoveryQuery.trim() && <Button size="sm" variant="secondary" onClick={() => void discovery.loadMore()} disabled={discovery.busy}>더 보기</Button>}
+          </div>
         </>
       )}
     </aside>
@@ -1675,12 +1702,18 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           boundaries={boundaries}
           airportLayer={airportLayer}
           onAirportError={() => setError('공항 정보를 불러오지 못했습니다. 공항 표시를 다시 켜 주세요.')}
+          regionPicking={regionPicking}
+          onRegionPick={handleRegionPick}
+          regionGeometry={discovery.region?.geometry ?? null}
+          regionPlaces={discovery.regionPlaces}
+          regionStart={discovery.regionStart}
+          onRegionPlacePick={openResolvedCreateEditor}
           markerMode={markerMode}
           alternative={alternativeMap}
           onMarkerClick={handleMarkerClick}
           onMarkerLongPress={COURSES_ENABLED ? handleMarkerLongPress : handleMarkerClick}
           onMapPick={handleMapPick}
-          onPoiPick={listMode === 'discover' && placesOpen ? openResolvedCreateEditor : undefined}
+          onPoiPick={listMode === 'discover' && placesOpen && !discovery.click ? openResolvedCreateEditor : undefined}
           onBoundsChange={handleBoundsChange}
         />
         <div className="travel-map-actions">
@@ -1703,8 +1736,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           <button type="button" className="travel-map-style" aria-label="대체 지도" title={alternativeMap ? '기본 지도로 전환' : '대체 지도로 전환'} aria-pressed={alternativeMap} onClick={() => setAlternativeMap((enabled) => !enabled)}>
             {alternativeMap ? '대체 지도' : '기본 지도'}
           </button>
-          <button type="button" className="travel-icon travel-add" title="지도에서 위치 선택" aria-label="지도에서 위치 선택" aria-pressed={picking} onClick={() => setPicking((enabled) => !enabled)}>
+          <button type="button" className="travel-icon travel-add" title="지도에서 위치 선택" aria-label="지도에서 위치 선택" aria-pressed={picking} onClick={() => { setRegionPicking(false); setPicking((enabled) => !enabled); }}>
             {picking ? <X size={18} /> : <MapPinPlus size={18} />}
+          </button>
+          <button type="button" className="travel-region-pick" title="지역 추천 (⌘ 또는 Ctrl + 클릭)" aria-label="지도에서 추천 지역 선택" aria-pressed={regionPicking} onClick={() => { setPicking(false); setRegionPicking((enabled) => !enabled); }}>
+            <MapPinned size={15} /> <span>{regionPicking ? '선택 취소' : '지역 추천'}</span>
           </button>
         </div>
         {picking && <div role="status" className="travel-pick-status"><MapPin size={14} /> 위치 선택</div>}

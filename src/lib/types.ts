@@ -213,6 +213,7 @@ export interface TravelCourseImportPayloadInterface {
 }
 
 export type TravelMapProvider = "google" | "kakao" | "naver";
+export type DiscoveryProvider = "nol" | "photon";
 
 export interface TravelDiscoveredPlace {
   id: string;
@@ -221,6 +222,9 @@ export interface TravelDiscoveredPlace {
   latitude: number;
   longitude: number;
   primaryType?: string | null;
+  areaName?: string | null;
+  rating?: number | null;
+  reviewCount?: number | null;
 }
 
 export interface TravelMapLinkResolutionInterface {

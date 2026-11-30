@@ -8,6 +8,8 @@
 - `visitor` 사용 신청 및 승인 안내
 - 장소 지도/목록/상세, 이미지 업로드, 공개·비공개 설정
 - 저장 장소 검색 및 페이지당 8개 목록, 지도에서 이름·주소 검색 후 장소 등록
+- 새 장소 찾기에서 NOL 또는 OpenStreetMap을 선택합니다. NOL은 검색어를 제출하면 20곳씩 반환합니다.
+- 지도에서 ⌘+클릭(macOS), Ctrl+클릭 또는 ‘지역 추천’ 버튼으로 행정구역을 선택합니다. 모바일은 버튼을 누른 뒤 지도를 탭하고, 키보드는 버튼을 활성화한 뒤 지도 중심에서 Enter로 선택합니다.
 - 전 세계 벡터 지도 전환과 줌 단계별 행정 경계
 - 지도 지명은 한글이 있으면 한글을 우선 표기하며, 국내 시·도와 시·군·구 이름은 행정 경계 표시와 함께 전환됩니다.
 - 저장 장소 마커를 사진 또는 카테고리별 색·아이콘으로 표시할 수 있습니다.
@@ -60,10 +62,14 @@ MapLibre로 OpenFreeMap Positron과 대체 지도인 VersaTiles를 렌더링합�
 
 ## API contract
 
+지역 선택은 줌 4 미만에서 국가, 4 이상에서 광역, 7 이상에서 기초 행정구역을 사용합니다. 국내는 위 SGIS 기반 폴리곤을 사용하고, 해외는 [geoBoundaries gbOpen](https://www.geoboundaries.org/)의 고정 버전에서 필요한 국가와 단계만 불러옵니다. 국가별 원자료와 라이선스는 선택한 영역에 표시됩니다. 필요한 단계가 없는 지역에서는 선택할 수 없음을 표시합니다.
+
+Travel API는 NOL의 공개 장소와 리뷰를 토대로 후보를 반환합니다. 넓은 지역에서는 클릭 지점 주변 최대 50km와 지역명 검색을 조합합니다. 웹은 좌표가 선택 폴리곤 내부에 있는 후보만 남기고 한 페이지에 8곳씩 목록과 지도에 표시합니다. 추천 번호를 누르면 새 장소 등록 양식이 열립니다.
+
 Frontend가 사용하는 travel API 경로:
 
 - Session: `/session/oidc/start`, `/session/me`, `/session/logout`, `/session/service-application`
-- Places: `/places`, `/places/discover`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
+- Places: `/places`, `/places/discover`, `/places/region-recommendations`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
 - Courses: `/courses`, `/courses/:id`, `/courses/export`, `/courses/import`
 - Friends: `/friends/search`, `/friends`, `/friends/requests`, `/friends/requests/incoming`, `/friends/requests/outgoing`, `/friends/requests/:id/accept`, `/friends/requests/:id/reject`, `/friends/:accountId`
 - Imports: `/imports`, `/imports/:id`, `/imports/:id/files`, `/imports/:id/process`, asset/cluster PATCH, cluster merge/split, `/imports/:id/validate`, `/imports/:id/publish`, `/imports/:id/manifest`, asset preview
