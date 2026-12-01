@@ -155,7 +155,13 @@ export function usePlaceDiscovery() {
         setError('이 위치의 행정구역을 찾을 수 없습니다. 지도를 확대하거나 다른 지점을 선택하세요.');
         return;
       }
-      if (!location.followViewport) setRegion(area);
+      if (!reuseBoundary) {
+        // Region actions (including the personal memo) don't depend on a recommendation provider.
+        setRegion(area);
+        setResults(null);
+        setRegionPage(1);
+        setRegionSelectedPlaceId(null);
+      }
       const points = getRegionSearchPoints(area, location, location.bounds, !!location.followViewport);
       const viewRadius = area.radiusKm > 50 || location.followViewport
         ? viewportRadiusKm(location.bounds, location.latitude) : area.radiusKm;
@@ -189,10 +195,6 @@ export function usePlaceDiscovery() {
     } catch (reason) {
       if (!signal.aborted) {
         if (reason instanceof ApiError && reason.status === 429) nextRegionRequestAt.current = Date.now() + 60_000;
-        if (!location.followViewport) {
-          setRegion(null);
-          setResults(null);
-        }
         setError(discoveryError(reason, '지역 추천을 불러오지 못했습니다. 다시 시도하세요.'));
       }
     } finally {

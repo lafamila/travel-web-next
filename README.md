@@ -10,6 +10,7 @@
 - 저장 장소 검색 및 페이지당 8개 목록, 지도에서 이름·주소 검색 후 장소 등록
 - 새 장소 찾기에서 NOL 또는 OpenStreetMap을 선택합니다. NOL은 검색어를 제출하면 20곳씩 반환합니다.
 - 지도에서 ⌘+클릭(macOS), Ctrl+클릭 또는 ‘지역 추천’ 버튼으로 행정구역을 선택합니다. 모바일은 버튼을 누른 뒤 지도를 탭하고, 키보드는 버튼을 활성화한 뒤 지도 중심에서 Enter로 선택합니다.
+- 추천에서 선택한 국가·광역·기초 행정구역별로 개인 Todo 메모를 한 개 연결해 지도 안에서 편집할 수 있습니다.
 - 전 세계 벡터 지도 전환과 줌 단계별 행정 경계
 - 지도 지명은 한글이 있으면 한글을 우선 표기하며, 국내 시·도와 시·군·구 이름은 행정 경계 표시와 함께 전환됩니다.
 - 저장 장소 마커를 사진 또는 카테고리별 색·아이콘으로 표시할 수 있습니다.
@@ -54,6 +55,18 @@ npm run build
 | `PORT` | `3043` | `3043` | Next server port |
 | `TZ` | `Asia/Seoul` | `Asia/Seoul` | container timezone |
 | `NEXT_PUBLIC_API_URL` | `http://localhost:8010/api` | `/api` | browser가 호출할 travel API root |
+
+## 지역별 Todo 메모
+
+1. Travel과 같은 계정으로 [개발용 온라인 Todo](http://localhost:30334) 또는 [운영 Todo](https://todo.lafamila.xyz)에 로그인합니다. 프로젝트의 저장된 일반 메모에서 **외부 서비스와 연결**을 열고 서비스 키 `travel`로 1회용 등록 키를 발급합니다.
+2. Travel 지도에서 원하는 지역을 선택하고 추천 패널의 메모 버튼에 등록 키를 붙여 넣습니다. 이후 같은 구획을 다시 선택하면 키 없이 공용 편집기에서 Todo 원본을 열고 저장할 수 있습니다. 내 메모는 장소의 공개 여부와 관계없이 친구와 공유되지 않습니다.
+3. Travel 쪽에서 연결을 지워도 Todo 원본 메모는 삭제되지 않습니다. 다른 메모로 바꾸거나 자격 자체를 폐기할 때는 Todo의 **외부 서비스와 연결** 목록에서 기존 연결을 해제한 뒤 새 키를 발급합니다.
+
+구획은 국가 코드, 행정 단계, 원자료의 구획 코드로 구분합니다. 예를 들어 서울 중구와 부산 중구는 별개이며, 지역명이나 클릭 좌표로 대체하지 않습니다. 해외 경계 데이터 버전을 교체할 때에는 `shapeID` 변경 여부를 확인하고 기존 연결을 마이그레이션해야 합니다.
+
+브라우저는 메모 본문·인라인 이미지 모두 같은 출처의 `/api/regions/:region/todo-memo` 아래에서만 요청합니다. 개발은 Next rewrite가 Travel API로 전달하고 운영은 기존 Nginx의 `/api/` 경로를 그대로 사용합니다. 등록 키 외의 연결 자격은 브라우저에서 보관하지 않으며 새 공개 환경변수는 없습니다. 서버 설정은 `travel-api-fastapi/.env.example`을 참조하세요.
+
+편집기는 Todo Web 커밋 `5e6c8769d80a4025153c1f42b77a76533c87b3e2`의 `@lafamila/todo-memo-editor@0.1.0`입니다. 재배포 가능한 tarball은 `vendor/`에, 무결성 해시는 `package-lock.json`의 해당 패키지 `integrity`에 고정합니다. 업데이트 시 워크스페이스의 `.docs/TODO_EXTERNAL_MEMO_INTEGRATION.md`에 따라 고정된 커밋에서 다시 pack한 뒤 패키지·lockfile을 함께 갱신합니다.
 
 MapLibre로 OpenFreeMap Positron과 대체 지도인 VersaTiles를 렌더링합니다. 행정 경계는 OpenFreeMap 타일을 사용하며 제공하는 경계 단계는 지역에 따라 다릅니다. 브라우저 지도 API key는 필요하지 않습니다. `NEXT_PUBLIC_*` 값은 빌드 결과에 포함되는 공개 설정이며 secret을 넣으면 안 됩니다.
 

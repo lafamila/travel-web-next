@@ -14,6 +14,15 @@ export interface AdminSelection {
   source: 'mapcn-kr' | 'geoBoundaries';
 }
 
+// Names, click coordinates and search anchors can change without changing the region.
+export function regionMemoTarget(region: AdminSelection | null) {
+  if (!region || !region.countryCode || !/^[A-Z]{3}$/.test(region.countryCode)) return null;
+  const code = region.adminLevel === 0 ? region.countryCode : region.code;
+  if (!code || !/^[A-Za-z0-9._-]+$/.test(code)) return null;
+  const key = `${region.countryCode}:ADM${region.adminLevel}:${code}`;
+  return `region:${key}`.length <= 255 ? { key, name: region.name } : null;
+}
+
 type Properties = Record<string, unknown>;
 type AdminFeature = GeoJSON.Feature<AdminGeometry, Properties>;
 type AdminCollection = GeoJSON.FeatureCollection<AdminGeometry, Properties>;
@@ -649,13 +658,14 @@ async function resolveKorea(
   const nameValue = sido ? feature.properties.sidonm : feature.properties.sggnm;
   if (typeof nameValue !== 'string' || !nameValue) return null;
   const anchor = await koreanAnchor(feature, sido ? 'province' : 'district', [longitude, latitude], signal);
+  const code = sido ? feature.properties.sido : feature.properties.sgg;
   return {
     name: nameValue,
     level: sido ? 'region' : 'district',
     adminLevel: sido ? 1 : 2,
     geometry: feature.geometry,
     countryCode: 'KOR',
-    code: String(sido ? feature.properties.sido : feature.properties.sgg),
+    code: typeof code === 'string' || typeof code === 'number' ? String(code) : undefined,
     searchAnchor: { longitude: anchor[0], latitude: anchor[1] },
     radiusKm: approximateRadiusKm(feature.geometry, anchor),
     attribution: KOREA_ATTRIBUTION,
@@ -695,7 +705,8 @@ async function resolveWorldCountry(
   const name = worldFeatureName(feature, country, adminLevel);
   if (!name) return null;
   const anchor = geometryAnchor(feature.geometry, [longitude, latitude]);
-  const shapeCode = feature.properties.shapeISO || feature.properties.shapeID;
+  // shapeISO can describe a parent rather than a unique district; shapeID identifies the feature.
+  const shapeCode = feature.properties.shapeID;
   return {
     name,
     level: adminLevel === 0 ? 'country' : adminLevel === 1 ? 'region' : 'district',

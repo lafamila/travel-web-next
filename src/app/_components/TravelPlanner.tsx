@@ -33,6 +33,7 @@ import {
 import { DeletedPlacesModal } from './DeletedPlacesModal';
 import { ImageGalleryModal } from './ImageGalleryModal';
 import { PlacePhotoStrip } from './PlacePhotoStrip';
+import { RegionMemoControl } from './RegionMemoControl';
 import { usePlaceDiscovery } from './usePlaceDiscovery';
 import { useAddressLookup } from './useAddressLookup';
 import {
@@ -69,6 +70,7 @@ import { TagEditor } from '@/components/ui/TagEditor';
 import { useAuth } from '@/contexts/AuthContext';
 import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
+import { regionMemoTarget } from '@/lib/mapAdminSelection';
 
 const TravelMapBoard = dynamic(
   () => import('./TravelMapBoard').then((module) => module.TravelMapBoard),
@@ -1479,7 +1481,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   );
 
   const placeGallery = (
-    <aside className="travel-sidebar" aria-label="장소">
+    <aside className="travel-sidebar" aria-label="장소" hidden={!placesOpen}>
       <div className="travel-sidebar-heading">
         <MapPin size={17} className="travel-accent" />
         <h1>장소</h1>
@@ -1519,6 +1521,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           {((listMode === 'saved' && isResolving) || (listMode === 'discover' && discovery.busy)) ? <LoaderCircle size={16} className="animate-spin" /> : <ChevronRight size={18} />}
         </button>
       </form>)}
+
+      {user?.id && (
+        <RegionMemoControl key={user.id} accountSub={user.id}
+          region={placesOpen && listMode === 'discover' ? regionMemoTarget(discovery.region) : null} />
+      )}
 
       {listMode === 'saved' ? (
         <>
@@ -1706,7 +1713,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
   return (
     <div className={`travel-workspace${placesOpen ? '' : ' is-sidebar-hidden'}${editorMode ? ' has-editor' : ''}`}>
-      {placesOpen && placeGallery}
+      {placeGallery}
       <main className="travel-map-pane" aria-label="여행 지도">
         <TravelMapBoard
           places={displayedPlaces}

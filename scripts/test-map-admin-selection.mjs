@@ -13,7 +13,7 @@ globalThis.fetch = async (input, init) => {
   return new Response(data, { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
-const { containsAdminPoint, getRegionSearchPoints, resolveAdminSelection } = await import('../src/lib/mapAdminSelection.ts');
+const { containsAdminPoint, getRegionSearchPoints, regionMemoTarget, resolveAdminSelection } = await import('../src/lib/mapAdminSelection.ts');
 
 const selectionFor = (geometry, radiusKm = 40) => ({
   name: 'Test region',
@@ -227,6 +227,15 @@ assert.equal(jungGu?.name, '중구');
 assert.equal(jungGu?.adminLevel, 2);
 assert.equal(Number.isFinite(jungGu?.radiusKm) && jungGu.radiusKm > 0, true);
 assert.equal(containsAdminPoint(jungGu.geometry, jungGu.searchAnchor.longitude, jungGu.searchAnchor.latitude), true);
+assert.deepEqual(regionMemoTarget(korea), { key: 'KOR:ADM0:KOR', name: '대한민국' });
+assert.notEqual(regionMemoTarget(seoul).key, regionMemoTarget(jungGu).key);
+const busanJungGu = await resolveAdminSelection(35.103, 129.0316, 12);
+assert.equal(busanJungGu?.name, jungGu.name);
+assert.notEqual(regionMemoTarget(busanJungGu).key, regionMemoTarget(jungGu).key);
+const seoulCityHall = await resolveAdminSelection(37.565, 126.977, 13);
+assert.equal(regionMemoTarget(seoulCityHall).key, regionMemoTarget(jungGu).key);
+assert.equal(regionMemoTarget({ ...jungGu, code: undefined }), null, 'never bind by name or click as a fallback');
+assert.equal(regionMemoTarget({ ...jungGu, code: '../bad' }), null);
 
 if (process.env.ADMIN_SELECTION_TEST_NETWORK === '1') {
   const unitedStates = await resolveAdminSelection(38.9072, -77.0369, 3);

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { AuthProvider } from "@/contexts/AuthContext";
 import "./globals.css";
 import "./travel-workspace.css";
+import "@lafamila/todo-memo-editor/styles.css";
 
 export const metadata: Metadata = {
   title: "Travel",
