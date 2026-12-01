@@ -194,6 +194,7 @@ type TopPanelMode = 'export' | 'import' | null;
 type EditorMode = 'create' | 'edit' | null;
 type ExpectationFilter = 'all' | TravelPlaceExpectation;
 type VisitFilter = 'all' | 'unvisited' | 'visited';
+type PlaceListScope = { bounds?: MapBounds; keyword?: string };
 
 interface TravelPlannerProps {
   ownerFilter: TravelAccountInterface | null;
@@ -271,6 +272,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [isResolving, setIsResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const boundsRef = useRef<MapBounds | null>(null);
+  const appliedPlaceScope = useRef<PlaceListScope>({});
+  const placeListRequest = useRef(0);
 
   const selectedPlace = places.find((place) => place.id === selectedPlaceId) ?? null;
   const displayedPlaces = useMemo(() => places.filter((place) => {
@@ -348,26 +351,35 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     syncPlacePhotos(place);
   };
 
+  const refreshPlaceList = async (scope: PlaceListScope) => {
+    const request = ++placeListRequest.current;
+    const list = await getTravelPlaces(scope.bounds, scope.keyword);
+    if (request !== placeListRequest.current) return null;
+    appliedPlaceScope.current = scope;
+    setKeywordFilter(scope.keyword ?? null);
+    setPlaces(list);
+    return list;
+  };
+
   const loadTravelData = async (
     preferredPlaceId?: string | null,
     preferredCourseId?: string,
-    keywordOverride?: string | null,
+    scope = appliedPlaceScope.current,
   ) => {
     setIsLoading(true);
     setError(null);
 
+    const session = editorSession.current;
     try {
-      const activeKeyword = keywordOverride === undefined ? keywordFilter : keywordOverride;
-      const bbox = activeKeyword ? undefined : boundsRef.current ?? undefined;
-      const placeList = await getTravelPlaces(bbox, activeKeyword ?? undefined);
-
-      setPlaces(placeList);
+      if (!(await refreshPlaceList(scope))) return;
+      const request = placeListRequest.current;
 
       const nextPlaceId = preferredPlaceId === null
         ? null
         : preferredPlaceId ?? selectedPlaceId ?? null;
       if (nextPlaceId) {
         const detail = await getTravelPlace(nextPlaceId);
+        if (request !== placeListRequest.current || session !== editorSession.current) return;
         setPlaces((prev) =>
           prev.map((place) => (place.id === detail.id ? detail : place)),
         );
@@ -414,7 +426,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
   const handleRefreshPlaces = () => {
     setPlacePage(1);
-    void loadTravelData();
+    const scope = keywordFilter ? { keyword: keywordFilter } : { bounds: boundsRef.current ?? undefined };
+    void loadTravelData(undefined, undefined, scope);
   };
 
   useEffect(() => {
@@ -563,9 +576,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         setLookupQuery(resolved.name);
 
         // Refresh places to check against latest data
-        const freshPlaces = await getTravelPlaces();
-        setPlaces(freshPlaces);
-        setKeywordFilter(null);
+        const freshPlaces = await refreshPlaceList({});
+        if (!freshPlaces) return;
         setPlacePage(1);
 
         // Duplicate check: 50m radius (coordinates only, name can differ)
@@ -629,10 +641,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setIsResolving(true);
     setError(null);
     try {
-      const matches = await getTravelPlaces(undefined, trimmed);
-      setKeywordFilter(trimmed);
+      const matches = await refreshPlaceList({ keyword: trimmed });
+      if (!matches) return;
       setPlacePage(1);
-      setPlaces(matches);
       if (selectedPlaceId && !matches.some((place) => place.id === selectedPlaceId)) {
         setSelectedPlaceId(null);
         setEditorMode(null);
@@ -662,8 +673,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setIsResolving(true);
     setError(null);
     try {
-      setPlaces(await getTravelPlaces(worldwide ? undefined : boundsRef.current ?? undefined));
-      setKeywordFilter(null);
+      if (!(await refreshPlaceList({ bounds: worldwide ? undefined : boundsRef.current ?? undefined }))) return;
       setPlacePage(1);
     } catch (lookupError) {
       setError(
@@ -858,7 +868,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       void loadTravelData();
       return;
     }
-    const bounds = boundsRef.current;
+    const bounds = appliedPlaceScope.current.bounds;
     const isInsideCurrentBounds = !bounds || (
       restoredPlace.latitude >= bounds.swLat &&
       restoredPlace.latitude <= bounds.neLat &&
