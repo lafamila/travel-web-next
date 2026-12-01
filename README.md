@@ -78,16 +78,18 @@ MapLibre로 OpenFreeMap Positron과 대체 지도인 VersaTiles를 렌더링합�
 
 지역 선택은 줌 4 미만에서 국가, 4 이상에서 광역, 7 이상에서 기초 행정구역을 사용합니다. 국내는 위 SGIS 기반 폴리곤을 사용하고, 해외는 [geoBoundaries gbOpen](https://www.geoboundaries.org/)의 고정 버전에서 필요한 국가와 단계만 불러옵니다. 국가별 원자료와 라이선스는 선택한 영역에 표시됩니다. 필요한 단계가 없는 지역에서는 선택할 수 없음을 표시합니다.
 
-지역을 직접 선택하면 클릭 지점과 행정구역 안의 서로 떨어진 지점 등 최대 5곳에서 주변 후보를 조회합니다. 지점별 검색 반경은 최대 50km이며, 지역명 검색 결과도 합쳐 중복을 제거합니다. 첫 페이지가 한 동네에 편중되지 않도록 지점별 후보를 번갈아 표시합니다.
+지역을 직접 선택하면 행정구역 안의 서로 떨어진 최대 5개 지점에서 주변 후보를 조회합니다. 지점별 검색 반경은 최대 50km이며, 지역명 검색 결과도 합쳐 중복을 제거합니다. 첫 페이지가 한 동네에 편중되지 않도록 지점별 후보를 번갈아 표시합니다.
 
-지역 추천이 열린 상태에서 직접 지도를 옮겨 이전 조회 중심에서 화면 폭 또는 높이의 40% 이상 벗어나거나, 줌이 한 단계 이상 바뀌거나 행정구역 단계가 바뀌면 이동이 멈춘 뒤 새 화면을 조회합니다. 이때는 새 중심의 행정구역과 화면 양쪽에 포함된 후보만 표시합니다. 장소 편집이나 프로그램에 의한 카메라 이동은 자동 조회를 시작하지 않습니다.
+지역 추천은 마지막으로 성공한 수집 시각부터 **30일간** Travel DB의 목록을 재사용합니다. 30일이 지나면 다음 조회 때 갱신하며, 지역 추천 패널의 **추천 목록 새로고침**으로 그 전에 직접 갱신할 수 있습니다. 갱신 실패 시 이전 목록이 있다면 그 목록과 원래의 수집 시각을 유지합니다. 저장 대상은 공개 추천 후보뿐이며, 내 장소·메모·검색 기록을 다른 계정과 공유하지 않습니다.
+
+지역 추천이 열린 상태에서 직접 지도를 옮겨 이전 조회 중심에서 화면 폭 또는 높이의 40% 이상 벗어나거나, 줌이 한 단계 이상 바뀌거나 행정구역 단계가 바뀌면 이동이 멈춘 뒤 새 화면을 조회합니다. 작은 구획의 전체 목록은 클릭 위치와 무관하게 재사용합니다. 확대된 화면이나 넓은 구획은 화면 위치·크기를 일정 간격으로 맞춰 목록을 구분합니다. 따라서 작은 위치 차이마다 외부 검색이 생기지 않으며, 실질적으로 다른 범위를 처음 방문하면 새 후보를 수집합니다. 화면 이동 후에는 새 중심의 행정구역과 실제 화면 양쪽에 포함된 후보만 표시합니다. 장소 편집이나 프로그램에 의한 카메라 이동은 자동 조회를 시작하지 않습니다.
 
 추천 후보는 지도에 모두 표시하고 목록은 페이지당 8곳씩 보여줍니다. 지도 마커에는 순번과 함께 사진 또는 카테고리 핀이 표시됩니다. 마커를 누르면 해당 목록 페이지로 이동하고 등록 양식이 열립니다. 주소가 없는 장소를 선택하면 좌표로 주소를 한 번 조회하며 사용자가 수정할 수 있습니다.
 
 Frontend가 사용하는 travel API 경로:
 
 - Session: `/session/oidc/start`, `/session/me`, `/session/logout`, `/session/service-application`
-- Places: `/places`, `/places/discover`, `/places/reverse-address`, `/places/region-recommendations`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
+- Places: `/places`, `/places/discover`, `/places/reverse-address`, `GET /places/region-recommendations/snapshot`, `POST /places/region-recommendations/refresh`, `/places/:id`, `/places/:id/reviews`, `/places/resolve-map-link`, `/uploads`
 - Courses: `/courses`, `/courses/:id`, `/courses/export`, `/courses/import`
 - Friends: `/friends/search`, `/friends`, `/friends/requests`, `/friends/requests/incoming`, `/friends/requests/outgoing`, `/friends/requests/:id/accept`, `/friends/requests/:id/reject`, `/friends/:accountId`
 - Imports: `/imports`, `/imports/:id`, `/imports/:id/files`, `/imports/:id/process`, asset/cluster PATCH, cluster merge/split, `/imports/:id/validate`, `/imports/:id/publish`, `/imports/:id/manifest`, asset preview

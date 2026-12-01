@@ -51,6 +51,15 @@ body {
 .travel-region-heading small { color: var(--travel-muted); font-size: 11px; }
 .travel-region-heading strong { font-size: 14px; overflow-wrap: anywhere; }
 .travel-region-category { min-width: 0; max-width: 110px; height: 32px; padding-inline: 6px; border: 1px solid var(--travel-border); border-radius: var(--travel-radius); background: var(--travel-base); color: var(--travel-text); font-size: 12px; }
+.travel-region-snapshot { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 7px; padding: 7px 8px; border: 1px solid var(--travel-border); border-radius: var(--travel-radius); background: var(--travel-base); }
+.travel-region-snapshot.is-stale { border-color: #816d3d; background: #29271f; }
+.travel-region-snapshot-status { min-width: 0; color: var(--travel-muted); font-size: 10px; line-height: 1.35; }
+.travel-region-snapshot-status small, .travel-region-snapshot-status time, .travel-region-snapshot-status span { display: block; overflow-wrap: anywhere; }
+.travel-region-snapshot-status time { color: var(--travel-text); font-size: 11px; }
+.travel-region-snapshot-status span { margin-top: 2px; color: #e4c777; }
+.travel-region-refresh { display: inline-flex; min-height: 30px; align-items: center; justify-content: center; gap: 5px; padding: 4px 7px; border: 1px solid #4b786c; border-radius: var(--travel-radius); background: #20362f; color: #b7eee0; font-size: 10px; font-weight: 650; }
+.travel-region-refresh:hover:enabled { background: #29483e; color: #e5fff8; }
+.travel-region-refresh:disabled { opacity: .5; }
 .travel-discovery-footer { gap: 10px; }
 .travel-discovery-footer > a:first-child { flex: none; }
 .travel-region-credit { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 10px; }

@@ -13,7 +13,7 @@ globalThis.fetch = async (input, init) => {
   return new Response(data, { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
-const { containsAdminPoint, getRegionSearchPoints, regionMemoTarget, resolveAdminSelection } = await import('../src/lib/mapAdminSelection.ts');
+const { buildRegionRecommendationQuery, containsAdminPoint, getRegionSearchPoints, regionMemoTarget, resolveAdminSelection } = await import('../src/lib/mapAdminSelection.ts');
 
 const selectionFor = (geometry, radiusKm = 40) => ({
   name: 'Test region',
@@ -140,6 +140,25 @@ assert.equal(
 
 const westViewport = { swLat: 2, swLng: 1, neLat: 8, neLng: 4 };
 const eastViewport = { swLat: 2, swLng: 16, neLat: 8, neLng: 19 };
+const queryAt = (area, bounds, follow = false) => buildRegionRecommendationQuery(area, {
+  latitude: (bounds.swLat + bounds.neLat) / 2,
+  longitude: (bounds.swLng + bounds.neLng) / 2,
+  bounds,
+}, follow);
+const closeViewport = { ...westViewport, swLng: westViewport.swLng + 0.01, neLng: westViewport.neLng + 0.015 };
+const regionalQuery = queryAt(selectionFor(broadRegion), westViewport);
+assert.deepEqual(regionalQuery, queryAt(selectionFor(broadRegion), eastViewport), 'reselecting a moderate region uses the same whole-region snapshot');
+const focusedQuery = queryAt(selectionFor(broadRegion, 400), westViewport, true);
+assert.deepEqual(focusedQuery, queryAt(selectionFor(broadRegion, 400), closeViewport, true), 'sub-pixel and viewport-size drift should reuse a focused snapshot');
+assert.notEqual(focusedQuery.key, queryAt(selectionFor(broadRegion, 400), eastViewport, true).key, 'different parts of a large region must have independent snapshots');
+assert.ok(focusedQuery.points.every(p => containsAdminPoint(broadRegion, p.longitude, p.latitude)));
+assert.equal(focusedQuery.areaName, undefined);
+assert.equal(regionalQuery.areaName, 'Test region');
+const crossing = { swLat: -0.15, neLat: 0.15, swLng: 179.8, neLng: -179.8 };
+const unwrapped = { ...crossing, neLng: 180.2 };
+const dateLineArea = { ...selectionFor(datelinePolygon, 150), searchAnchor: { latitude: 0, longitude: 179.97 } };
+assert.deepEqual(queryAt(dateLineArea, crossing, true), queryAt(dateLineArea, unwrapped, true),
+  'wrapped and unwrapped view bounds should produce the same DB query');
 const westPanPoints = getRegionSearchPoints(
   selectionFor(broadRegion),
   { latitude: 5, longitude: 2.5 },
@@ -234,6 +253,12 @@ assert.equal(busanJungGu?.name, jungGu.name);
 assert.notEqual(regionMemoTarget(busanJungGu).key, regionMemoTarget(jungGu).key);
 const seoulCityHall = await resolveAdminSelection(37.565, 126.977, 13);
 assert.equal(regionMemoTarget(seoulCityHall).key, regionMemoTarget(jungGu).key);
+const seoulBounds = { swLat: 37.54, swLng: 126.95, neLat: 37.59, neLng: 127.02 };
+assert.equal(
+  buildRegionRecommendationQuery(jungGu, { latitude: 37.5665, longitude: 126.978, bounds: seoulBounds }).key,
+  buildRegionRecommendationQuery(seoulCityHall, { latitude: 37.565, longitude: 126.977, bounds: seoulBounds }).key,
+  'independent district selections must hit the same persistent recommendation list',
+);
 assert.equal(regionMemoTarget({ ...jungGu, code: undefined }), null, 'never bind by name or click as a fallback');
 assert.equal(regionMemoTarget({ ...jungGu, code: '../bad' }), null);
 

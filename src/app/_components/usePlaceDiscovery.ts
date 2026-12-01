@@ -1,8 +1,19 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ApiError, discoverTravelPlaces, getRegionRecommendations } from '@/lib/api';
-import { containsAdminPoint, getRegionSearchPoints, resolveAdminSelection, selectionAdminLevel, viewportContains } from '@/lib/mapAdminSelection';
+import {
+  ApiError,
+  discoverTravelPlaces,
+  getRegionRecommendationSnapshot,
+  refreshRegionRecommendations,
+} from '@/lib/api';
+import {
+  buildRegionRecommendationQuery,
+  containsAdminPoint,
+  resolveAdminSelection,
+  selectionAdminLevel,
+  viewportContains,
+} from '@/lib/mapAdminSelection';
 import type { MapBounds } from './TravelMapBoard';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
 import type { DiscoveryProvider, TravelDiscoveredPlace, TravelPlaceCategory } from '@/lib/types';
@@ -12,29 +23,31 @@ type RegionClick = { latitude: number; longitude: number; zoom: number; bounds: 
 const NO_PLACES: TravelDiscoveredPlace[] = [];
 const NOL_PAGE_SIZE = 20;
 const REGION_PAGE_SIZE = 8;
+const REGION_SNAPSHOT_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1_000;
+const STALE_SNAPSHOT_RETRY_MS = 60 * 1_000;
+const FAILED_SNAPSHOT_RETRY_MS = 5 * 60 * 1_000;
+type RegionQuery = ReturnType<typeof buildRegionRecommendationQuery>;
+type RegionRequestTarget = {
+  area: Region;
+  regionKey: string;
+  location: RegionClick;
+  query: RegionQuery;
+};
+type ActiveRegionSnapshot = RegionRequestTarget & {
+  places: TravelDiscoveredPlace[];
+  fetchedAt: string;
+  stale: boolean;
+  readAt: number;
+};
 
-function viewportWidth(bounds: MapBounds) {
-  const span = bounds.neLng - bounds.swLng;
-  return span >= 0 ? Math.min(span, 360) : ((span % 360) + 360) % 360;
+function regionSelectionKey(area: Region) {
+  return [area.source, area.countryCode, area.adminLevel, area.code, area.name].join(':');
 }
 
-function viewportRadiusKm(bounds: MapBounds, latitude: number) {
-  const width = viewportWidth(bounds) * 111.32 * Math.cos(latitude * Math.PI / 180);
-  const height = (bounds.neLat - bounds.swLat) * 111.32;
-  return Math.hypot(width, height) / 2;
-}
-
-function waitUntil(time: number, signal: AbortSignal) {
-  if (signal.aborted || time <= Date.now()) return Promise.resolve();
-  return new Promise<void>((resolve) => {
-    const finish = () => {
-      window.clearTimeout(timer);
-      signal.removeEventListener('abort', finish);
-      resolve();
-    };
-    const timer = window.setTimeout(finish, time - Date.now());
-    signal.addEventListener('abort', finish, { once: true });
-  });
+function canReuseRegionSnapshot(snapshot: ActiveRegionSnapshot, now = Date.now()) {
+  if (snapshot.stale) return now - snapshot.readAt < STALE_SNAPSHOT_RETRY_MS;
+  const fetchedAt = Date.parse(snapshot.fetchedAt);
+  return Number.isFinite(fetchedAt) && now - fetchedAt < REGION_SNAPSHOT_MAX_AGE_MS;
 }
 
 function discoveryError(error: unknown, fallback: string) {
@@ -53,11 +66,17 @@ export function usePlaceDiscovery() {
   const [regionPage, setRegionPage] = useState(1);
   const [regionCategory, setRegionCategory] = useState<TravelPlaceCategory | 'all'>('all');
   const [regionSelectedPlaceId, setRegionSelectedPlaceId] = useState<string | null>(null);
+  const [regionFetchedAt, setRegionFetchedAt] = useState<string | null>(null);
+  const [regionSnapshotStale, setRegionSnapshotStale] = useState(false);
+  const [regionRefreshing, setRegionRefreshing] = useState(false);
+  const [regionRefreshFailed, setRegionRefreshFailed] = useState(false);
   const [click, setClick] = useState<RegionClick | null>(null);
   const request = useRef<AbortController | null>(null);
   const viewportRequest = useRef<AbortController | null>(null);
-  const lastCompletedClick = useRef<RegionClick | null>(null);
-  const nextRegionRequestAt = useRef(0);
+  const selectedRegionTarget = useRef<RegionRequestTarget | null>(null);
+  const activeRegionSnapshot = useRef<ActiveRegionSnapshot | null>(null);
+  const requestKind = useRef<'search' | 'region' | 'manual-refresh' | null>(null);
+  const snapshotRetry = useRef<{ key: string; after: number } | null>(null);
   const regionStart = (regionPage - 1) * REGION_PAGE_SIZE;
   const regionMapPlaces = useMemo(() => {
     if (!region || !results) return NO_PLACES;
@@ -72,14 +91,21 @@ export function usePlaceDiscovery() {
     request.current?.abort();
     request.current = null;
     viewportRequest.current = null;
-    lastCompletedClick.current = null;
+    selectedRegionTarget.current = null;
+    activeRegionSnapshot.current = null;
+    requestKind.current = null;
+    snapshotRetry.current = null;
     setBusy(false);
+    setRegionRefreshing(false);
+    setRegionRefreshFailed(false);
     setError(null);
     setResults(null);
     setNextPage(null);
     setRegion(null);
     setRegionPage(1);
     setRegionSelectedPlaceId(null);
+    setRegionFetchedAt(null);
+    setRegionSnapshotStale(false);
     setClick(null);
   }
 
@@ -87,6 +113,7 @@ export function usePlaceDiscovery() {
     reset();
     const controller = new AbortController();
     request.current = controller;
+    requestKind.current = 'search';
     setBusy(true);
     return controller.signal;
   }
@@ -133,73 +160,145 @@ export function usePlaceDiscovery() {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
+    requestKind.current = 'region';
     viewportRequest.current = location.followViewport ? controller : null;
     const { signal } = controller;
     setBusy(true);
+    setRegionRefreshing(false);
+    setRegionRefreshFailed(false);
     setError(null);
     setNextPage(null);
-    if (!location.followViewport) {
-      setRegion(null);
-      setResults(null);
-    }
     setClick(location);
+    let snapshotTargetKey: string | null = null;
     try {
       const level = selectionAdminLevel(location.zoom);
-      const reuseBoundary = location.followViewport && region?.adminLevel === level
+      const reuseBoundary = region?.adminLevel === level
         && containsAdminPoint(region.geometry, location.longitude, location.latitude);
+      if (!reuseBoundary) {
+        selectedRegionTarget.current = null;
+        setRegion(null);
+        setResults(null);
+        setRegionFetchedAt(null);
+        setRegionSnapshotStale(false);
+        setRegionPage(1);
+        setRegionSelectedPlaceId(null);
+      }
       const area = reuseBoundary ? region : await resolveAdminSelection(location.latitude, location.longitude, location.zoom, signal);
       if (signal.aborted) return;
       if (!area) {
+        selectedRegionTarget.current = null;
         setRegion(null);
         setResults(null);
+        setRegionFetchedAt(null);
+        setRegionSnapshotStale(false);
         setError('이 위치의 행정구역을 찾을 수 없습니다. 지도를 확대하거나 다른 지점을 선택하세요.');
         return;
       }
-      if (!reuseBoundary) {
-        // Region actions (including the personal memo) don't depend on a recommendation provider.
-        setRegion(area);
+      const query = buildRegionRecommendationQuery(area, location, !!location.followViewport);
+      const regionKey = regionSelectionKey(area);
+      snapshotTargetKey = `${regionKey}\n${query.key}`;
+      selectedRegionTarget.current = { area, regionKey, location, query };
+      const active = activeRegionSnapshot.current;
+      const sameTarget = active?.regionKey === regionKey && active.query.key === query.key;
+      setRegion(area);
+      setRegionPage(1);
+      setRegionSelectedPlaceId(null);
+      if (sameTarget) {
+        setResults(filterRegionPlaces(active.places, area, location));
+        setRegionFetchedAt(active.fetchedAt);
+        setRegionSnapshotStale(active.stale);
+      } else {
         setResults(null);
-        setRegionPage(1);
-        setRegionSelectedPlaceId(null);
+        setRegionFetchedAt(null);
+        setRegionSnapshotStale(false);
       }
-      const points = getRegionSearchPoints(area, location, location.bounds, !!location.followViewport);
-      const viewRadius = area.radiusKm > 50 || location.followViewport
-        ? viewportRadiusKm(location.bounds, location.latitude) : area.radiusKm;
-      const radius = Math.max(0.25, Math.min(50, Math.ceil(Math.min(area.radiusKm, viewRadius) * 10) / 10));
-      const areaName = area.name.trim().slice(0, 80);
-      const fetchCandidates = () => getRegionRecommendations(points, radius, signal, !location.followViewport && areaName.length >= 2 ? areaName : undefined);
-      if (location.followViewport && nextRegionRequestAt.current > Date.now()) {
-        await waitUntil(nextRegionRequestAt.current, signal);
-        if (signal.aborted) return;
+      if (location.followViewport && sameTarget && canReuseRegionSnapshot(active)) {
+        const nextActive = { ...active, area, location, query };
+        activeRegionSnapshot.current = nextActive;
+        return;
       }
-      let candidates: TravelDiscoveredPlace[];
-      try {
-        candidates = await fetchCandidates();
-      } catch (reason) {
-        if (!location.followViewport || !(reason instanceof ApiError) || reason.status !== 429) throw reason;
-        // The API's 429 includes Retry-After: 60. A later pan cancels this retry.
-        nextRegionRequestAt.current = Date.now() + 60_000;
-        await waitUntil(nextRegionRequestAt.current, signal);
-        if (signal.aborted) return;
-        candidates = await fetchCandidates();
+      const fetchSnapshot = () => getRegionRecommendationSnapshot(
+        query.points,
+        query.radiusKm,
+        signal,
+        query.areaName,
+      );
+      const retry = snapshotRetry.current;
+      if (location.followViewport && retry?.key === snapshotTargetKey && retry.after > Date.now()) {
+        setError('잠시 후 지도를 움직이거나 지역을 다시 선택해 조회하세요. 추천 목록 새로고침은 바로 사용할 수 있습니다.');
+        return;
       }
+      const snapshot = await fetchSnapshot();
       if (!signal.aborted) {
-        lastCompletedClick.current = location;
-        setRegion(area);
+        const nextActive = { area, regionKey, location, query, ...snapshot, readAt: Date.now() };
+        activeRegionSnapshot.current = nextActive;
         setRegionPage(1);
         setRegionSelectedPlaceId(null);
-        setResults(candidates.filter((place) =>
-          (!location.followViewport || viewportContains(location.bounds, [place.longitude, place.latitude]))
-          && containsAdminPoint(area.geometry, place.longitude, place.latitude)));
+        setResults(filterRegionPlaces(snapshot.places, area, location));
+        setRegionFetchedAt(snapshot.fetchedAt);
+        setRegionSnapshotStale(snapshot.stale);
+        if (snapshotRetry.current?.key === snapshotTargetKey) snapshotRetry.current = null;
       }
     } catch (reason) {
       if (!signal.aborted) {
-        if (reason instanceof ApiError && reason.status === 429) nextRegionRequestAt.current = Date.now() + 60_000;
+        if (snapshotTargetKey) {
+          snapshotRetry.current = { key: snapshotTargetKey, after: Date.now() + FAILED_SNAPSHOT_RETRY_MS };
+        }
         setError(discoveryError(reason, '지역 추천을 불러오지 못했습니다. 다시 시도하세요.'));
       }
     } finally {
       if (viewportRequest.current === controller) viewportRequest.current = null;
-      if (!signal.aborted) setBusy(false);
+      if (request.current === controller) {
+        request.current = null;
+        requestKind.current = null;
+        setBusy(false);
+      }
+    }
+  }
+
+  async function refreshRegion() {
+    const target = selectedRegionTarget.current;
+    if (!target || requestKind.current === 'manual-refresh') return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    requestKind.current = 'manual-refresh';
+    viewportRequest.current = null;
+    setBusy(true);
+    setRegionRefreshing(true);
+    setRegionRefreshFailed(false);
+    setError(null);
+    try {
+      const snapshot = await refreshRegionRecommendations(
+        target.query.points,
+        target.query.radiusKm,
+        controller.signal,
+        target.query.areaName,
+      );
+      if (controller.signal.aborted) return;
+      const nextActive: ActiveRegionSnapshot = { ...target, ...snapshot, readAt: Date.now() };
+      activeRegionSnapshot.current = nextActive;
+      setRegion(target.area);
+      setClick(target.location);
+      setRegionPage(1);
+      setRegionSelectedPlaceId(null);
+      setResults(filterRegionPlaces(snapshot.places, target.area, target.location));
+      setRegionFetchedAt(snapshot.fetchedAt);
+      setRegionSnapshotStale(snapshot.stale);
+    } catch (reason) {
+      if (!controller.signal.aborted) {
+        setRegionRefreshFailed(true);
+        setError(discoveryError(reason, regionFetchedAt
+          ? '추천 목록을 새로고침하지 못했습니다. 기존 목록과 마지막 업데이트 시간을 유지합니다.'
+          : '추천 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.'));
+      }
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        requestKind.current = null;
+        setBusy(false);
+        setRegionRefreshing(false);
+      }
     }
   }
 
@@ -207,8 +306,23 @@ export function usePlaceDiscovery() {
     if (!viewportRequest.current) return;
     viewportRequest.current.abort();
     viewportRequest.current = null;
+    request.current = null;
+    requestKind.current = null;
     setBusy(false);
-    setClick(lastCompletedClick.current);
+    const active = activeRegionSnapshot.current;
+    if (active) {
+      selectedRegionTarget.current = {
+        area: active.area,
+        regionKey: active.regionKey,
+        location: active.location,
+        query: active.query,
+      };
+      setRegion(active.area);
+      setClick(active.location);
+      setResults(filterRegionPlaces(active.places, active.area, active.location));
+      setRegionFetchedAt(active.fetchedAt);
+      setRegionSnapshotStale(active.stale);
+    }
   }, []);
 
   function changeProvider(next: DiscoveryProvider) {
@@ -233,6 +347,14 @@ export function usePlaceDiscovery() {
     provider, changeProvider, search, selectRegion, cancelViewportRefresh, reset, results, busy, error, region, click, nextPage, loadMore,
     regionPlaces, regionMapPlaces, showRegionPlace, regionSelectedPlaceId,
     regionStart, regionPage, setRegionPage, regionCategory, changeRegionCategory,
+    regionFetchedAt, regionSnapshotStale, regionRefreshing, regionRefreshFailed,
+    refreshRegion,
     regionPageCount: Math.ceil(regionMapPlaces.length / REGION_PAGE_SIZE),
   };
+}
+
+function filterRegionPlaces(places: TravelDiscoveredPlace[], area: Region, location: RegionClick) {
+  return places.filter((place) =>
+    (!location.followViewport || viewportContains(location.bounds, [place.longitude, place.latitude]))
+    && containsAdminPoint(area.geometry, place.longitude, place.latitude));
 }

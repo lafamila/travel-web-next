@@ -581,6 +581,53 @@ export function getRegionSearchPoints(
   return selected.map(({ point }) => ({ longitude: point[0], latitude: point[1] }));
 }
 
+type RecommendationBounds = { swLat: number; swLng: number; neLat: number; neLng: number };
+type RecommendationPoint = { latitude: number; longitude: number };
+
+// Nearby views sample the same geographic window instead of generating new DB keys
+// from fractional zoom, device pixels or tiny changes in a pointer's position.
+function samplingAxis(center: number, span: number, maximum: number) {
+  const level = Math.max(0, Math.min(22, Math.round(Math.log2(maximum / Math.max(span, 0.00001)))));
+  const size = maximum / (2 ** level);
+  const step = size / 2;
+  return { center: Math.round(center / step) * step, size };
+}
+
+export function buildRegionRecommendationQuery(
+  area: AdminSelection,
+  location: RecommendationPoint & { bounds: RecommendationBounds },
+  followViewport = false,
+) {
+  const { bounds } = location;
+  const rawWidth = bounds.neLng - bounds.swLng;
+  const width = Math.abs(rawWidth) >= 360 ? 360 : ((rawWidth % 360) + 360) % 360;
+  const height = Math.max(0, bounds.neLat - bounds.swLat);
+  const x = samplingAxis(normalizeLongitude(bounds.swLng + width / 2), width, 360);
+  const y = samplingAxis((bounds.neLat + bounds.swLat) / 2, height, 180);
+  const center = { latitude: y.center, longitude: normalizeLongitude(x.center) };
+  const window = {
+    swLat: Math.max(-90, y.center - y.size / 2), neLat: Math.min(90, y.center + y.size / 2),
+    swLng: center.longitude - x.size / 2, neLng: center.longitude + x.size / 2,
+  };
+  const scaleX = 111.32 * Math.cos(y.center * Math.PI / 180);
+  const widthKm = x.size * scaleX;
+  const heightKm = (window.neLat - window.swLat) * 111.32;
+  const wholeRegion = area.radiusKm <= 50 && (!followViewport || 2 * area.radiusKm <= Math.min(widthKm, heightKm));
+  const radius = wholeRegion ? area.radiusKm : Math.min(area.radiusKm, Math.hypot(widthKm, heightKm) / 2);
+  const radiusKm = Math.max(0.25, Math.min(50, Math.ceil(radius * 10) / 10));
+  let points = wholeRegion
+    ? getRegionSearchPoints(area, area.searchAnchor)
+    : getRegionSearchPoints({ ...area, radiusKm }, center, window, true)
+      .filter(({ latitude, longitude }) => viewportContains(window, [longitude, latitude]));
+  // For a thin sliver at the very edge of a view the snapped window can miss
+  // the entire polygon. Never substitute the (possibly distant) city centroid.
+  if (!points.length) points = [{ latitude: location.latitude, longitude: normalizeLongitude(location.longitude) }];
+  const name = area.name.trim().slice(0, 80);
+  const areaName = (wholeRegion || !followViewport) && name.length >= 2 ? name : undefined;
+  const key = JSON.stringify([radiusKm, areaName, points.map(({ latitude, longitude }) => [latitude.toFixed(5), longitude.toFixed(5)])]);
+  return { points, radiusKm, areaName, key };
+}
+
 export function selectionAdminLevel(zoom: number): 0 | 1 | 2 {
   if (zoom >= WORLD_ADM2_ZOOM) return 2;
   if (zoom >= WORLD_ADM1_ZOOM) return 1;

@@ -7,6 +7,7 @@ All Travel and Todo-facing API calls are fulfilled in-memory by this script.
 import re
 from base64 import b64decode
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from playwright.sync_api import Page, Route, expect, sync_playwright
@@ -14,6 +15,9 @@ from playwright.sync_api import Page, Route, expect, sync_playwright
 
 ORIGIN = "http://localhost:3043"
 INITIAL_REVISION = "a" * 64
+RECOMMENDATIONS_FETCHED_AT = (
+    datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=10)
+).isoformat().replace("+00:00", "Z")
 REGISTRATION_KEY = "tmlk_qa_registration_key"
 ATTACHMENT_ID = "123e4567-e89b-12d3-a456-426614174000"
 ONE_PIXEL_PNG = b64decode(
@@ -35,6 +39,7 @@ class MemoApiFixture:
     binding_deletes: list[dict] = field(default_factory=list)
     saves: list[dict] = field(default_factory=list)
     memo_requests: list[dict] = field(default_factory=list)
+    recommendation_reads: list[dict] = field(default_factory=list)
     next_link_number: int = 1
 
     def document(self, region_key: str) -> dict:
@@ -131,11 +136,17 @@ def install_routes(page: Page, fixture: MemoApiFixture) -> None:
             return
         if url.path.endswith("/session/me"):
             data = {"id": "qa-personal-account", "name": "QA", "permission": "user"}
-        elif url.path.endswith("/region-recommendations"):
+        elif url.path.endswith("/region-recommendations/snapshot"):
+            assert request.method == "GET"
             query = parse_qs(url.query)
+            fixture.recommendation_reads.append(query)
             latitude = float(query["lat"][0])
             longitude = float(query["lng"][0])
-            data = [discovered_place("지역", latitude, longitude)]
+            data = {
+                "places": [discovered_place("지역", latitude, longitude)],
+                "fetchedAt": RECOMMENDATIONS_FETCHED_AT,
+                "stale": False,
+            }
         elif url.path.endswith("/reverse-address"):
             data = {"address": None}
         else:
@@ -233,6 +244,7 @@ def run_browser_test(test, fixture: MemoApiFixture, viewport: dict | None = None
         page.goto(ORIGIN, wait_until="domcontentloaded")
         expect(page.locator(".maplibregl-canvas")).to_be_visible(timeout=20_000)
         test(page, fixture)
+        assert fixture.recommendation_reads, "Region selection did not read the recommendation snapshot"
         browser.close()
 
 
@@ -313,7 +325,8 @@ def test_detach_and_rebind_rotate_public_link_pin() -> None:
         expect(form).to_be_visible()
         form.get_by_label("등록 키", exact=True).fill(REGISTRATION_KEY)
         form.get_by_role("button", name="연결", exact=True).click()
-        expect(page.locator(".linked-memo-view")).to_be_visible(timeout=10_000)
+        # The editor shell mounts before the rebound document's GET finishes.
+        expect(page.locator(f'[data-attachment-id="{ATTACHMENT_ID}"] img')).to_be_visible(timeout=10_000)
 
         second_link_id = fixture.link_id(region_key)
         assert second_link_id != first_link_id

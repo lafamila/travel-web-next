@@ -24,6 +24,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Plane,
+  RefreshCw,
   Scan,
   Search,
   Tags,
@@ -111,6 +112,16 @@ function isSupportedMapLink(value: string) {
 
 function normalizePlaceName(value: string) {
   return value.toLocaleLowerCase('ko-KR').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+const REGION_FETCH_TIME_FORMAT = new Intl.DateTimeFormat('ko-KR', {
+  dateStyle: 'short',
+  timeStyle: 'short',
+});
+
+function formatRegionFetchedAt(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : REGION_FETCH_TIME_FORMAT.format(date);
 }
 
 function getPlaceImage(place: TravelPlaceInterface) {
@@ -1527,6 +1538,23 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           region={placesOpen && listMode === 'discover' ? regionMemoTarget(discovery.region) : null} />
       )}
 
+      {listMode === 'discover' && discovery.region && (
+        <div className={`travel-region-snapshot${discovery.regionSnapshotStale ? ' is-stale' : ''}`}>
+          <div className="travel-region-snapshot-status">
+            {discovery.regionFetchedAt ? <>
+              <small>마지막 업데이트</small>
+              <time dateTime={discovery.regionFetchedAt}>{formatRegionFetchedAt(discovery.regionFetchedAt)}</time>
+            </> : <span>{discovery.busy ? '추천 목록 조회 중' : '저장된 추천 목록 없음'}</span>}
+            {discovery.regionSnapshotStale && <span role="status">저장된 추천 목록입니다. 최신 갱신이 지연되고 있습니다.</span>}
+          </div>
+          <button type="button" className="travel-region-refresh" onClick={() => void discovery.refreshRegion()}
+            disabled={discovery.busy}>
+            {discovery.regionRefreshing ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
+            추천 목록 새로고침
+          </button>
+        </div>
+      )}
+
       {listMode === 'saved' ? (
         <>
           <div className="travel-filters">
@@ -1575,7 +1603,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         <>
           <div ref={discoveryListRef} className="travel-place-list" aria-label={discovery.click ? '지역 추천 목록' : '지도 검색 결과'} aria-busy={discovery.busy}>
             {discovery.click && discovery.busy && <p className="travel-region-loading" role="status"><LoaderCircle size={15} className="animate-spin" />{discovery.region ? '추천 장소 검색 중' : '행정 경계 확인 중'}</p>}
-            {discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error} {discovery.click && <button type="button" className="underline" onClick={() => discovery.click && void discovery.selectRegion(discovery.click)}>다시 시도</button>}</p>}
+            {discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error} {discovery.click && <button type="button" className="underline" onClick={() => void (discovery.regionRefreshFailed ? discovery.refreshRegion() : discovery.selectRegion(discovery.click!))}>다시 시도</button>}</p>}
             {discovery.results && (discovery.region ? discovery.regionMapPlaces : discovery.results).length === 0 && (
               <p className="travel-list-state" role="status">{!discovery.region ? '검색 결과가 없습니다.'
                 : discovery.results.length ? '선택한 카테고리의 추천 장소가 없습니다.' : '이 구역의 추천 장소가 없습니다.'}</p>

@@ -249,12 +249,41 @@ export function discoverTravelPlaces(query: string, options: {
   return fetchJson<TravelDiscoveredPlace[]>(`/places/discover?${params}`, { signal: options.signal }, "지도에서 장소를 찾지 못했습니다.");
 }
 
-export function getRegionRecommendations(points: ReadonlyArray<{ latitude: number; longitude: number }>, radiusKm: number, signal: AbortSignal, areaName?: string) {
+export interface RegionRecommendationSnapshot {
+  places: TravelDiscoveredPlace[];
+  fetchedAt: string;
+  stale: boolean;
+}
+
+function regionRecommendationParams(points: ReadonlyArray<{ latitude: number; longitude: number }>, radiusKm: number, areaName?: string) {
   const [first, ...others] = points;
   const params = new URLSearchParams({ lat: first.latitude.toFixed(5), lng: first.longitude.toFixed(5), radiusKm: String(radiusKm) });
   for (const point of others) params.append("point", `${point.latitude.toFixed(5)},${point.longitude.toFixed(5)}`);
   if (areaName) params.set("areaName", areaName);
-  return fetchJson<TravelDiscoveredPlace[]>(`/places/region-recommendations?${params}`, { signal }, "지역 추천을 불러오지 못했습니다.");
+  return params;
+}
+
+export function getRegionRecommendationSnapshot(points: ReadonlyArray<{ latitude: number; longitude: number }>, radiusKm: number, signal: AbortSignal, areaName?: string) {
+  const params = regionRecommendationParams(points, radiusKm, areaName);
+  return fetchJson<RegionRecommendationSnapshot>(
+    `/places/region-recommendations/snapshot?${params}`,
+    { signal, cache: "no-store" },
+    "지역 추천을 불러오지 못했습니다.",
+  );
+}
+
+export function refreshRegionRecommendations(points: ReadonlyArray<{ latitude: number; longitude: number }>, radiusKm: number, signal: AbortSignal, areaName?: string) {
+  const params = regionRecommendationParams(points, radiusKm, areaName);
+  return fetchJson<RegionRecommendationSnapshot>(
+    `/places/region-recommendations/refresh?${params}`,
+    {
+      method: "POST",
+      signal,
+      cache: "no-store",
+      headers: { "X-Travel-Recommendations": "1" },
+    },
+    "지역 추천을 새로고침하지 못했습니다.",
+  );
 }
 
 export function reverseTravelAddress(latitude: number, longitude: number, signal: AbortSignal) {
