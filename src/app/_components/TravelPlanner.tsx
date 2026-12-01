@@ -2,7 +2,6 @@
 
 import type {
   ChangeEvent,
-  ClipboardEvent,
   Dispatch,
   SetStateAction,
 } from 'react';
@@ -147,8 +146,9 @@ function getPlaceOwner(place: TravelPlaceInterface) {
   return place.owner?.displayName || place.owner?.name || place.ownerName || place.ownerLoginId || '나';
 }
 
-function getClipboardImageFiles(event: ClipboardEvent<HTMLElement>) {
-  const filesFromItems = Array.from(event.clipboardData.items)
+function getClipboardImageFiles(data: DataTransfer | null) {
+  if (!data) return [];
+  const filesFromItems = Array.from(data.items)
     .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
     .map((item) => item.getAsFile())
     .filter((file): file is File => Boolean(file));
@@ -157,7 +157,7 @@ function getClipboardImageFiles(event: ClipboardEvent<HTMLElement>) {
     return filesFromItems;
   }
 
-  return Array.from(event.clipboardData.files).filter((file) =>
+  return Array.from(data.files).filter((file) =>
     file.type.startsWith('image/'),
   );
 }
@@ -704,11 +704,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     return uploadTravelFiles(files, folder);
   };
 
-  const appendClipboardImages = (
-    event: ClipboardEvent<HTMLElement>,
+  const appendClipboardImages = useCallback((
+    event: Pick<ClipboardEvent, 'clipboardData' | 'preventDefault'>,
     setFiles: Dispatch<SetStateAction<File[]>>,
   ) => {
-    const imageFiles = getClipboardImageFiles(event);
+    const imageFiles = getClipboardImageFiles(event.clipboardData);
     if (!imageFiles.length) {
       return;
     }
@@ -716,7 +716,17 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     event.preventDefault();
     setFiles((prev) => [...prev, ...imageFiles]);
     setError(null);
-  };
+  }, []);
+
+  useEffect(() => {
+    if (editorMode !== 'create' || isSaving) return;
+    const pasteIntoDraft = (event: ClipboardEvent) => {
+      if (event.defaultPrevented || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      appendClipboardImages(event, setNewPlaceFiles);
+    };
+    document.addEventListener('paste', pasteIntoDraft);
+    return () => document.removeEventListener('paste', pasteIntoDraft);
+  }, [editorMode, isSaving, appendClipboardImages]);
 
   const removePlacePhoto = (photoIndex: number) => {
     if (standaloneCoverUrl && photoIndex === 0) {
@@ -1024,7 +1034,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           index,
           title: placeForm.name || '장소 사진',
         })}
-        onPaste={(event) => appendClipboardImages(event, setNewPlaceFiles)}
+        onPaste={editorMode === 'edit' && !isSaving ? (event) => appendClipboardImages(event, setNewPlaceFiles) : undefined}
       />
       <div>
         <div className="grid grid-cols-2 gap-2.5">

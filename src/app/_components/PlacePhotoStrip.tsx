@@ -13,7 +13,7 @@ interface PlacePhotoStripProps {
   onExistingRemove: (index: number) => void;
   onFileRemove: (index: number) => void;
   onOpen: (images: string[], index: number) => void;
-  onPaste: ClipboardEventHandler<HTMLDivElement>;
+  onPaste?: ClipboardEventHandler<HTMLDivElement>;
 }
 
 export function PlacePhotoStrip({
