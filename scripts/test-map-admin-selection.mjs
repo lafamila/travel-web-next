@@ -13,7 +13,40 @@ globalThis.fetch = async (input, init) => {
   return new Response(data, { status: 200, headers: { 'content-type': 'application/json' } });
 };
 
-const { containsAdminPoint, resolveAdminSelection } = await import('../src/lib/mapAdminSelection.ts');
+const { containsAdminPoint, getRegionSearchPoints, resolveAdminSelection } = await import('../src/lib/mapAdminSelection.ts');
+
+const selectionFor = (geometry, radiusKm = 40) => ({
+  name: 'Test region',
+  level: 'region',
+  adminLevel: 1,
+  geometry,
+  searchAnchor: { longitude: geometry.coordinates[0][0][0], latitude: geometry.coordinates[0][0][1] },
+  radiusKm,
+  attribution: 'test',
+  license: { name: 'test', url: 'https://example.com' },
+  source: 'geoBoundaries',
+});
+
+const distanceKm = (left, right) => {
+  const radians = (degrees) => degrees * Math.PI / 180;
+  const longitudeDelta = ((right.longitude - left.longitude + 540) % 360) - 180;
+  const latitudeDelta = radians(right.latitude - left.latitude);
+  const longitudeRadians = radians(longitudeDelta);
+  const value = Math.sin(latitudeDelta / 2) ** 2
+    + Math.cos(radians(left.latitude)) * Math.cos(radians(right.latitude))
+      * Math.sin(longitudeRadians / 2) ** 2;
+  return 6371.0088 * 2 * Math.asin(Math.sqrt(value));
+};
+
+const inViewport = (point, viewport) => {
+  if (point.latitude < viewport.swLat || point.latitude > viewport.neLat) return false;
+  const longitude = ((point.longitude + 180) % 360 + 360) % 360 - 180;
+  const west = ((viewport.swLng + 180) % 360 + 360) % 360 - 180;
+  const east = ((viewport.neLng + 180) % 360 + 360) % 360 - 180;
+  return west <= east
+    ? longitude >= west && longitude <= east
+    : longitude >= west || longitude <= east;
+};
 
 const polygonWithHole = {
   type: 'Polygon',
@@ -43,6 +76,136 @@ const datelinePolygon = {
 };
 assert.equal(containsAdminPoint(datelinePolygon, 180, 0), true);
 assert.equal(containsAdminPoint(datelinePolygon, 0, 0), false);
+
+const holePoints = getRegionSearchPoints(
+  selectionFor(polygonWithHole),
+  { latitude: 2, longitude: 2 },
+  { swLat: 1, swLng: 1, neLat: 2.5, neLng: 2.5 },
+);
+assert.equal(holePoints.length >= 2 && holePoints.length <= 5, true);
+assert.equal(holePoints.every((point) => containsAdminPoint(polygonWithHole, point.longitude, point.latitude)), true);
+assert.equal(
+  holePoints.some((point) => !inViewport(point, { swLat: 1, swLng: 1, neLat: 2.5, neLng: 2.5 })),
+  true,
+  'an initial moderate-region sample should cover the region instead of being viewport-only',
+);
+
+const componentPoints = getRegionSearchPoints(
+  selectionFor(multiPolygon),
+  { latitude: 21, longitude: 21 },
+);
+assert.equal(componentPoints.some((point) => point.longitude < 25), true);
+assert.equal(componentPoints.some((point) => point.longitude > 25), true, 'distinct components should receive anchors');
+
+const sliver = {
+  type: 'Polygon',
+  coordinates: [[[0, 0], [20, 0], [20, 0.05], [0, 0.05], [0, 0]]],
+};
+const sliverPoints = getRegionSearchPoints(selectionFor(sliver), { latitude: 0.025, longitude: 10 });
+assert.equal(Math.max(...sliverPoints.map((point) => point.longitude)) - Math.min(...sliverPoints.map((point) => point.longitude)) > 10, true);
+assert.equal(sliverPoints.every((point) => containsAdminPoint(sliver, point.longitude, point.latitude)), true);
+
+const tiny = {
+  type: 'Polygon',
+  coordinates: [[[0, 0], [0.001, 0], [0.001, 0.001], [0, 0.001], [0, 0]]],
+};
+const tinyPoints = getRegionSearchPoints(selectionFor(tiny, 0.1), { latitude: 0.0005, longitude: 0.0005 });
+for (let left = 0; left < tinyPoints.length; left += 1) {
+  for (let right = left + 1; right < tinyPoints.length; right += 1) {
+    assert.equal(distanceKm(tinyPoints[left], tinyPoints[right]) >= 0.049, true, 'tiny anchors must not be near duplicates');
+  }
+}
+
+const datelinePoints = getRegionSearchPoints(
+  selectionFor(datelinePolygon),
+  { latitude: 0, longitude: 180 },
+);
+assert.equal(datelinePoints.every((point) => containsAdminPoint(datelinePolygon, point.longitude, point.latitude)), true);
+assert.equal(Math.max(...datelinePoints.map((point) => distanceKm(datelinePoints[0], point))) > 100, true);
+
+const broadRegion = {
+  type: 'Polygon',
+  coordinates: [[[0, 0], [20, 0], [20, 10], [0, 10], [0, 0]]],
+};
+const initialBroadPoints = getRegionSearchPoints(
+  selectionFor(broadRegion),
+  { latitude: 5, longitude: 10 },
+);
+assert.deepEqual(initialBroadPoints[0], { latitude: 5, longitude: 10 }, 'initial moderate sampling includes the click/center');
+assert.equal(
+  initialBroadPoints.some((point) => distanceKm(point, initialBroadPoints[0]) > 500),
+  true,
+  'initial moderate sampling also spreads toward region edges',
+);
+
+const westViewport = { swLat: 2, swLng: 1, neLat: 8, neLng: 4 };
+const eastViewport = { swLat: 2, swLng: 16, neLat: 8, neLng: 19 };
+const westPanPoints = getRegionSearchPoints(
+  selectionFor(broadRegion),
+  { latitude: 5, longitude: 2.5 },
+  westViewport,
+  true,
+);
+const eastPanPoints = getRegionSearchPoints(
+  selectionFor(broadRegion),
+  { latitude: 5, longitude: 17.5 },
+  eastViewport,
+  true,
+);
+assert.deepEqual(westPanPoints[0], { latitude: 5, longitude: 2.5 }, 'pan refresh starts at the viewport center click');
+assert.deepEqual(eastPanPoints[0], { latitude: 5, longitude: 17.5 });
+assert.equal(westPanPoints.every((point) => inViewport(point, westViewport)), true);
+assert.equal(eastPanPoints.every((point) => inViewport(point, eastViewport)), true);
+assert.notDeepEqual(westPanPoints, eastPanPoints, 'substantial pans within one region must produce different anchors');
+
+const narrowViewport = { swLat: 4.999, swLng: 9.999, neLat: 5.001, neLng: 10.001 };
+const narrowPoints = getRegionSearchPoints(
+  selectionFor(broadRegion),
+  { latitude: 5, longitude: 10 },
+  narrowViewport,
+  true,
+);
+assert.deepEqual(narrowPoints[0], { latitude: 5, longitude: 10 });
+assert.equal(narrowPoints.every((point) => inViewport(point, narrowViewport)), true);
+
+const cityRegion = {
+  type: 'Polygon',
+  coordinates: [[[126.7, 37.3], [127.3, 37.3], [127.3, 37.7], [126.7, 37.7], [126.7, 37.3]]],
+};
+const cityViewport = { swLat: 37.49, swLng: 126.99, neLat: 37.505, neLng: 127.01 };
+const cityPanPoints = getRegionSearchPoints(
+  selectionFor(cityRegion, 30),
+  { latitude: 37.4975, longitude: 127 },
+  cityViewport,
+  true,
+);
+assert.equal(cityPanPoints.length >= 3, true, 'a 1-2 km viewport should retain several useful anchors');
+assert.equal(cityPanPoints.every((point) => inViewport(point, cityViewport)), true, 'focused anchors must stay inside the viewport');
+assert.equal(cityPanPoints.every((point) => containsAdminPoint(cityRegion, point.longitude, point.latitude)), true);
+
+const datelineViewport = { swLat: -0.5, swLng: 179.5, neLat: 0.5, neLng: -179.5 };
+const datelinePanPoints = getRegionSearchPoints(
+  selectionFor(datelinePolygon),
+  { latitude: 0, longitude: -179.75 },
+  datelineViewport,
+  true,
+);
+assert.deepEqual(datelinePanPoints[0], { latitude: 0, longitude: -179.75 });
+assert.equal(datelinePanPoints.every((point) => inViewport(point, datelineViewport)), true);
+assert.equal(datelinePanPoints.every((point) => containsAdminPoint(datelinePolygon, point.longitude, point.latitude)), true);
+assert.deepEqual(
+  getRegionSearchPoints(selectionFor(datelinePolygon), { latitude: 0, longitude: -179.75 }, datelineViewport, true),
+  datelinePanPoints,
+  'sampling must be deterministic',
+);
+
+const largeViewport = { swLat: 2, swLng: 16, neLat: 8, neLng: 19 };
+const largeRegionPoints = getRegionSearchPoints(
+  selectionFor(broadRegion, 500),
+  { latitude: 5, longitude: 17.5 },
+  largeViewport,
+);
+assert.equal(largeRegionPoints.every((point) => inViewport(point, largeViewport)), true, 'large initial selections prioritize visible geometry');
 
 const korea = await resolveAdminSelection(37.5665, 126.978, 3);
 assert.equal(korea?.name, '대한민국');

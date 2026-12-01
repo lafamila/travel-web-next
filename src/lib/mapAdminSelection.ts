@@ -83,6 +83,19 @@ function unwrapRing(ring: GeoJSON.Position[]): Position[] {
   return unwrapped;
 }
 
+// Boundary data is immutable. Reuse the unwrapped ring for every candidate
+// point and scanline while its polygon remains in use.
+const ringCache = new WeakMap<GeoJSON.Position[], { coordinates: Position[]; meanLongitude: number }>();
+function preparedRing(ring: GeoJSON.Position[]) {
+  const existing = ringCache.get(ring);
+  if (existing) return existing;
+  const coordinates = unwrapRing(ring);
+  const meanLongitude = coordinates.reduce((sum, point) => sum + point[0], 0) / (coordinates.length || 1);
+  const prepared = { coordinates, meanLongitude };
+  ringCache.set(ring, prepared);
+  return prepared;
+}
+
 function pointOnSegment(point: Position, start: Position, end: Position) {
   const cross = (point[1] - start[1]) * (end[0] - start[0])
     - (point[0] - start[0]) * (end[1] - start[1]);
@@ -95,10 +108,9 @@ function pointOnSegment(point: Position, start: Position, end: Position) {
 }
 
 function ringRelation(ring: GeoJSON.Position[], longitude: number, latitude: number): RingRelation {
-  const coordinates = unwrapRing(ring);
+  const { coordinates, meanLongitude } = preparedRing(ring);
   if (coordinates.length < 3) return 'outside';
-  const averageLongitude = coordinates.reduce((sum, point) => sum + point[0], 0) / coordinates.length;
-  const point: Position = [longitude + 360 * Math.round((averageLongitude - longitude) / 360), latitude];
+  const point: Position = [longitude + 360 * Math.round((meanLongitude - longitude) / 360), latitude];
   let inside = false;
 
   for (let index = 0, previous = coordinates.length - 1; index < coordinates.length; previous = index, index += 1) {
@@ -152,10 +164,9 @@ function containingFeature(collection: AdminCollection, longitude: number, latit
 }
 
 function scanlineIntersections(ring: GeoJSON.Position[], latitude: number, reference: number) {
-  const coordinates = unwrapRing(ring);
+  const { coordinates, meanLongitude } = preparedRing(ring);
   if (!coordinates.length) return [];
-  const average = coordinates.reduce((sum, point) => sum + point[0], 0) / coordinates.length;
-  const shift = 360 * Math.round((reference - average) / 360);
+  const shift = 360 * Math.round((reference - meanLongitude) / 360);
   const intersections: number[] = [];
   for (let index = 0, previous = coordinates.length - 1; index < coordinates.length; previous = index, index += 1) {
     const start = coordinates[previous];
@@ -240,7 +251,328 @@ function approximateRadiusKm(geometry: AdminGeometry, anchor: Position) {
   return Math.round(radius * 10) / 10;
 }
 
-function worldAdminLevel(zoom: number): 0 | 1 | 2 {
+interface SearchPolygon {
+  rings: GeoJSON.Position[][];
+  minLongitude: number;
+  maxLongitude: number;
+  minLatitude: number;
+  maxLatitude: number;
+  reference: number;
+  areaScore: number;
+}
+
+interface SearchCandidate {
+  point: Position;
+  component: number;
+  chordKm: number;
+  areaScore: number;
+  inViewport: boolean;
+  clickDistanceKm: number;
+}
+
+function viewportLongitudeIntervals(
+  viewport: { swLng: number; neLng: number },
+  reference: number,
+): Array<[number, number]> {
+  const rawSpan = viewport.neLng - viewport.swLng;
+  if (Math.abs(rawSpan) >= 359.999999) return [[reference - 180, reference + 180]];
+  const span = ((rawSpan % 360) + 360) % 360;
+  if (span === 0) return [];
+  const start = normalizeLongitude(viewport.swLng);
+  const alignedStart = start + 360 * Math.round((reference - start - span / 2) / 360);
+  return [-360, 0, 360].map((shift) => [alignedStart + shift, alignedStart + shift + span]);
+}
+
+export function viewportContains(
+  viewport: { swLat: number; swLng: number; neLat: number; neLng: number } | null | undefined,
+  point: Position,
+) {
+  if (!viewport || point[1] < viewport.swLat || point[1] > viewport.neLat) return false;
+  const rawSpan = viewport.neLng - viewport.swLng;
+  if (Math.abs(rawSpan) >= 359.999999) return true;
+  const span = ((rawSpan % 360) + 360) % 360;
+  const offset = ((normalizeLongitude(point[0]) - normalizeLongitude(viewport.swLng)) % 360 + 360) % 360;
+  return offset <= span;
+}
+
+function searchPolygons(geometry: AdminGeometry): SearchPolygon[] {
+  const polygons = geometry.type === 'Polygon' ? [geometry.coordinates] : geometry.coordinates;
+  return polygons.flatMap((rings) => {
+    if (!rings[0] || rings[0].length < 3) return [];
+    const exterior = unwrapRing(rings[0]);
+    let minLongitude = exterior[0][0];
+    let maxLongitude = exterior[0][0];
+    let minLatitude = exterior[0][1];
+    let maxLatitude = exterior[0][1];
+    for (const [longitude, latitude] of exterior) {
+      minLongitude = Math.min(minLongitude, longitude);
+      maxLongitude = Math.max(maxLongitude, longitude);
+      minLatitude = Math.min(minLatitude, latitude);
+      maxLatitude = Math.max(maxLatitude, latitude);
+    }
+    const reference = (minLongitude + maxLongitude) / 2;
+    const longitudeKm = (maxLongitude - minLongitude)
+      * 111.32 * Math.max(0.01, Math.cos(((minLatitude + maxLatitude) / 2) * Math.PI / 180));
+    const latitudeKm = (maxLatitude - minLatitude) * 110.574;
+    return [{
+      rings,
+      minLongitude,
+      maxLongitude,
+      minLatitude,
+      maxLatitude,
+      reference,
+      areaScore: longitudeKm * latitudeKm,
+    }];
+  });
+}
+
+function polygonIntersectsViewport(
+  polygon: SearchPolygon,
+  viewport: { swLat: number; swLng: number; neLat: number; neLng: number } | null | undefined,
+) {
+  if (!viewport || polygon.maxLatitude < viewport.swLat || polygon.minLatitude > viewport.neLat) return false;
+  return viewportLongitudeIntervals(viewport, polygon.reference)
+    .some(([start, end]) => end >= polygon.minLongitude && start <= polygon.maxLongitude);
+}
+
+function uniqueLatitudes(values: number[]) {
+  const result: number[] = [];
+  for (const value of values) {
+    if (Number.isFinite(value) && !result.some((existing) => Math.abs(existing - value) < 1e-10)) {
+      result.push(value);
+    }
+  }
+  return result;
+}
+
+function candidateSegments(
+  polygon: SearchPolygon,
+  latitude: number,
+  viewport: { swLng: number; neLng: number } | null,
+) {
+  const intersections = polygon.rings
+    .flatMap((ring) => scanlineIntersections(ring, latitude, polygon.reference))
+    .sort((left, right) => left - right);
+  const segments: Array<[number, number]> = [];
+  for (let index = 0; index + 1 < intersections.length; index += 2) {
+    const start = intersections[index];
+    const end = intersections[index + 1];
+    if (end - start <= 1e-12) continue;
+    if (!viewport) {
+      segments.push([start, end]);
+      continue;
+    }
+    for (const [viewportStart, viewportEnd] of viewportLongitudeIntervals(viewport, polygon.reference)) {
+      const clippedStart = Math.max(start, viewportStart);
+      const clippedEnd = Math.min(end, viewportEnd);
+      if (clippedEnd - clippedStart > 1e-12) segments.push([clippedStart, clippedEnd]);
+    }
+  }
+  return segments.sort((left, right) => (right[1] - right[0]) - (left[1] - left[0])).slice(0, 6);
+}
+
+function polygonCandidates(
+  polygon: SearchPolygon,
+  component: number,
+  click: Position,
+  viewport: { swLat: number; swLng: number; neLat: number; neLng: number } | null,
+  viewportOnly: boolean,
+) {
+  const latitudeSpan = polygon.maxLatitude - polygon.minLatitude;
+  if (latitudeSpan <= 0) return [];
+  const fractions = [0.5, 0.25, 0.75, 0.125, 0.875, 0.375, 0.625];
+  const fullLatitudes = fractions.map((fraction) => polygon.minLatitude + latitudeSpan * fraction);
+  const viewportMin = viewport ? Math.max(polygon.minLatitude, viewport.swLat) : 0;
+  const viewportMax = viewport ? Math.min(polygon.maxLatitude, viewport.neLat) : -1;
+  const viewportSpan = viewportMax - viewportMin;
+  const visibleLatitudes = viewportSpan > 0
+    ? uniqueLatitudes([
+      Math.max(viewportMin + viewportSpan * 1e-6, Math.min(viewportMax - viewportSpan * 1e-6, click[1])),
+      viewportMin + viewportSpan * 0.5,
+      viewportMin + viewportSpan * 0.25,
+      viewportMin + viewportSpan * 0.75,
+    ])
+    : [];
+  const candidates: SearchCandidate[] = [];
+
+  const append = (latitude: number, clipToViewport: boolean) => {
+    const segments = candidateSegments(polygon, latitude, clipToViewport && viewport ? viewport : null);
+    for (const [start, end] of segments) {
+      const chordKm = haversineDistance([start, latitude], [end, latitude]);
+      for (const fraction of [0.5, 0.15, 0.85]) {
+        const longitude = start + (end - start) * fraction;
+        const point: Position = [normalizeLongitude(longitude), latitude];
+        candidates.push({
+          point,
+          component,
+          chordKm,
+          areaScore: polygon.areaScore,
+          inViewport: viewportContains(viewport, point),
+          clickDistanceKm: haversineDistance(click, point),
+        });
+      }
+    }
+  };
+  for (const latitude of visibleLatitudes) append(latitude, true);
+  if (!viewportOnly) {
+    for (const latitude of fullLatitudes) append(latitude, false);
+  }
+  return candidates;
+}
+
+/**
+ * Returns a small set of deterministic, well-separated interior search anchors.
+ * Initial small/moderate-region searches start at the valid click and then
+ * spread toward the region's edges. Large regions use representative interior
+ * chords in the visible intersection. Pan refreshes start at the valid viewport
+ * center click and spread within the clipped viewport intersection.
+ */
+export function getRegionSearchPoints(
+  area: AdminSelection,
+  click: { latitude: number; longitude: number },
+  viewport?: { swLat: number; swLng: number; neLat: number; neLng: number } | null,
+  prioritizeViewport = false,
+): { latitude: number; longitude: number }[] {
+  const clickPoint: Position = [normalizeLongitude(click.longitude), click.latitude];
+  const visibleViewport = viewport
+    && Number.isFinite(viewport.swLat) && Number.isFinite(viewport.swLng)
+    && Number.isFinite(viewport.neLat) && Number.isFinite(viewport.neLng)
+    && viewport.swLat <= viewport.neLat
+    ? viewport
+    : null;
+  const largeRegion = area.radiusKm > 50;
+  const viewportFocused = Boolean(visibleViewport && (largeRegion || prioritizeViewport));
+  const polygons = searchPolygons(area.geometry);
+  const componentOrder = polygons
+    .map((polygon, component) => ({
+      component,
+      visible: polygonIntersectsViewport(polygon, visibleViewport),
+      areaScore: polygon.areaScore,
+    }))
+    .sort((left, right) => (
+      (viewportFocused ? Number(right.visible) - Number(left.visible) : 0)
+      || right.areaScore - left.areaScore
+      || left.component - right.component
+    ))
+    .slice(0, 8);
+
+  let candidates = componentOrder.flatMap(({ component }) => (
+    polygonCandidates(
+      polygons[component],
+      component,
+      clickPoint,
+      visibleViewport,
+      Boolean(prioritizeViewport && visibleViewport),
+    )
+  ));
+  if (prioritizeViewport && visibleViewport) {
+    candidates = candidates.filter((candidate) => candidate.inViewport);
+  }
+  // Capping the pool keeps pathological coastlines and hole-heavy data predictable.
+  candidates = candidates
+    .sort((left, right) => (
+      (viewportFocused ? Number(right.inViewport) - Number(left.inViewport) : 0)
+      || right.areaScore - left.areaScore
+      || right.chordKm - left.chordKm
+      || left.clickDistanceKm - right.clickDistanceKm
+      || left.component - right.component
+      || left.point[1] - right.point[1]
+      || left.point[0] - right.point[0]
+    ))
+    .slice(0, 600);
+
+  const validCandidate = (candidate: SearchCandidate) => {
+    const polygon = polygons[candidate.component];
+    return Boolean(polygon && polygonContains(
+      polygon.rings,
+      candidate.point[0],
+      candidate.point[1],
+    ));
+  };
+  const selected: SearchCandidate[] = [];
+  const viewportDiagonalKm = visibleViewport
+    ? haversineDistance(
+      [visibleViewport.swLng, visibleViewport.swLat],
+      [visibleViewport.neLng, visibleViewport.neLat],
+    )
+    : 0;
+  const clippedCandidateRadiusKm = viewportFocused
+    ? candidates.reduce((maximum, candidate) => (
+      candidate.inViewport ? Math.max(maximum, candidate.clickDistanceKm) : maximum
+    ), 0)
+    : 0;
+  const separationScaleKm = viewportFocused
+    ? Math.min(viewportDiagonalKm, clippedCandidateRadiusKm * 2 || viewportDiagonalKm)
+    : Math.max(0, area.radiusKm);
+  const minimumSeparationKm = Math.max(0.03, Math.min(5, separationScaleKm * 0.12));
+
+  const clickComponent = polygons.findIndex((polygon) => (
+    polygonContains(polygon.rings, clickPoint[0], clickPoint[1])
+  ));
+  const includeClickFirst = prioritizeViewport || (!largeRegion && !viewportFocused);
+  if (includeClickFirst) {
+    if (clickComponent >= 0 && (!visibleViewport || viewportContains(visibleViewport, clickPoint))) {
+      selected.push({
+        point: clickPoint,
+        component: clickComponent,
+        chordKm: 0,
+        areaScore: polygons[clickComponent].areaScore,
+        inViewport: viewportContains(visibleViewport, clickPoint),
+        clickDistanceKm: 0,
+      });
+    }
+  }
+
+  while (selected.length < 5) {
+    const seenComponents = new Set(selected.map((candidate) => candidate.component));
+    let best: SearchCandidate | null = null;
+    let bestScore = -Infinity;
+    for (const candidate of candidates) {
+      const separation = selected.length
+        ? Math.min(...selected.map((existing) => haversineDistance(existing.point, candidate.point)))
+        : Infinity;
+      if (selected.length && separation < minimumSeparationKm) continue;
+      let score: number;
+      if (!selected.length) {
+        const representativeSize = Math.sqrt(Math.max(0, candidate.areaScore));
+        score = candidate.chordKm + representativeSize * 0.25;
+        if (viewportFocused) {
+          score += candidate.inViewport ? 1_000_000 : 0;
+          score -= candidate.clickDistanceKm * 0.2;
+        }
+      } else {
+        score = separation + candidate.chordKm * 0.02;
+        if (!seenComponents.has(candidate.component)) score += Math.max(10, area.radiusKm * 0.5);
+        if (viewportFocused && candidate.inViewport) score += 1_000_000;
+      }
+      if (score > bestScore) {
+        best = candidate;
+        bestScore = score;
+      }
+    }
+    if (!best || !validCandidate(best)) {
+      if (best) candidates = candidates.filter((candidate) => candidate !== best);
+      else break;
+      continue;
+    }
+    selected.push(best);
+    candidates = candidates.filter((candidate) => candidate !== best);
+  }
+
+  if (!selected.length) {
+    const fallbacks: Position[] = [
+      [normalizeLongitude(area.searchAnchor.longitude), area.searchAnchor.latitude],
+      clickPoint,
+    ];
+    const fallback = fallbacks.find((point) => containsAdminPoint(area.geometry, point[0], point[1]));
+    if (fallback) {
+      return [{ longitude: fallback[0], latitude: fallback[1] }];
+    }
+  }
+  return selected.map(({ point }) => ({ longitude: point[0], latitude: point[1] }));
+}
+
+export function selectionAdminLevel(zoom: number): 0 | 1 | 2 {
   if (zoom >= WORLD_ADM2_ZOOM) return 2;
   if (zoom >= WORLD_ADM1_ZOOM) return 1;
   return 0;
@@ -353,7 +685,7 @@ async function resolveWorldCountry(
   const countryFeature = containingFeature(countryCollection, longitude, latitude);
   if (!countryFeature) return undefined;
 
-  const adminLevel = worldAdminLevel(zoom);
+  const adminLevel = selectionAdminLevel(zoom);
   const levelMetadata = country.levels[String(adminLevel) as '0' | '1' | '2'];
   if (!levelMetadata) return null;
   const feature = adminLevel === 0

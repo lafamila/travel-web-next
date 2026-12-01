@@ -1,16 +1,41 @@
 'use client';
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError, discoverTravelPlaces, getRegionRecommendations } from '@/lib/api';
-import { containsAdminPoint, resolveAdminSelection } from '@/lib/mapAdminSelection';
+import { containsAdminPoint, getRegionSearchPoints, resolveAdminSelection, selectionAdminLevel, viewportContains } from '@/lib/mapAdminSelection';
+import type { MapBounds } from './TravelMapBoard';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
 import type { DiscoveryProvider, TravelDiscoveredPlace, TravelPlaceCategory } from '@/lib/types';
 
 type Region = NonNullable<Awaited<ReturnType<typeof resolveAdminSelection>>>;
-type RegionClick = { latitude: number; longitude: number; zoom: number };
+type RegionClick = { latitude: number; longitude: number; zoom: number; bounds: MapBounds; followViewport?: boolean };
 const NO_PLACES: TravelDiscoveredPlace[] = [];
 const NOL_PAGE_SIZE = 20;
 const REGION_PAGE_SIZE = 8;
+
+function viewportWidth(bounds: MapBounds) {
+  const span = bounds.neLng - bounds.swLng;
+  return span >= 0 ? Math.min(span, 360) : ((span % 360) + 360) % 360;
+}
+
+function viewportRadiusKm(bounds: MapBounds, latitude: number) {
+  const width = viewportWidth(bounds) * 111.32 * Math.cos(latitude * Math.PI / 180);
+  const height = (bounds.neLat - bounds.swLat) * 111.32;
+  return Math.hypot(width, height) / 2;
+}
+
+function waitUntil(time: number, signal: AbortSignal) {
+  if (signal.aborted || time <= Date.now()) return Promise.resolve();
+  return new Promise<void>((resolve) => {
+    const finish = () => {
+      window.clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = window.setTimeout(finish, time - Date.now());
+    signal.addEventListener('abort', finish, { once: true });
+  });
+}
 
 function discoveryError(error: unknown, fallback: string) {
   return error instanceof ApiError && error.status === 429
@@ -30,6 +55,9 @@ export function usePlaceDiscovery() {
   const [regionSelectedPlaceId, setRegionSelectedPlaceId] = useState<string | null>(null);
   const [click, setClick] = useState<RegionClick | null>(null);
   const request = useRef<AbortController | null>(null);
+  const viewportRequest = useRef<AbortController | null>(null);
+  const lastCompletedClick = useRef<RegionClick | null>(null);
+  const nextRegionRequestAt = useRef(0);
   const regionStart = (regionPage - 1) * REGION_PAGE_SIZE;
   const regionMapPlaces = useMemo(() => {
     if (!region || !results) return NO_PLACES;
@@ -43,6 +71,8 @@ export function usePlaceDiscovery() {
   function reset() {
     request.current?.abort();
     request.current = null;
+    viewportRequest.current = null;
+    lastCompletedClick.current = null;
     setBusy(false);
     setError(null);
     setResults(null);
@@ -100,30 +130,84 @@ export function usePlaceDiscovery() {
   }
 
   async function selectRegion(location: RegionClick) {
-    const signal = begin();
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    viewportRequest.current = location.followViewport ? controller : null;
+    const { signal } = controller;
+    setBusy(true);
+    setError(null);
+    setNextPage(null);
+    if (!location.followViewport) {
+      setRegion(null);
+      setResults(null);
+    }
     setClick(location);
     try {
-      const area = await resolveAdminSelection(location.latitude, location.longitude, location.zoom, signal);
+      const level = selectionAdminLevel(location.zoom);
+      const reuseBoundary = location.followViewport && region?.adminLevel === level
+        && containsAdminPoint(region.geometry, location.longitude, location.latitude);
+      const area = reuseBoundary ? region : await resolveAdminSelection(location.latitude, location.longitude, location.zoom, signal);
       if (signal.aborted) return;
       if (!area) {
+        setRegion(null);
+        setResults(null);
         setError('이 위치의 행정구역을 찾을 수 없습니다. 지도를 확대하거나 다른 지점을 선택하세요.');
         return;
       }
-      setRegion(area);
-      const wideArea = area.radiusKm > 50;
-      const anchor = wideArea ? location : area.searchAnchor;
-      const radius = Math.min(50, Math.max(1, Math.ceil(area.radiusKm)));
+      if (!location.followViewport) setRegion(area);
+      const points = getRegionSearchPoints(area, location, location.bounds, !!location.followViewport);
+      const viewRadius = area.radiusKm > 50 || location.followViewport
+        ? viewportRadiusKm(location.bounds, location.latitude) : area.radiusKm;
+      const radius = Math.max(0.25, Math.min(50, Math.ceil(Math.min(area.radiusKm, viewRadius) * 10) / 10));
       const areaName = area.name.trim().slice(0, 80);
-      const candidates = await getRegionRecommendations(anchor.latitude, anchor.longitude, radius, signal, wideArea && areaName.length >= 2 ? areaName : undefined);
+      const fetchCandidates = () => getRegionRecommendations(points, radius, signal, !location.followViewport && areaName.length >= 2 ? areaName : undefined);
+      if (location.followViewport && nextRegionRequestAt.current > Date.now()) {
+        await waitUntil(nextRegionRequestAt.current, signal);
+        if (signal.aborted) return;
+      }
+      let candidates: TravelDiscoveredPlace[];
+      try {
+        candidates = await fetchCandidates();
+      } catch (reason) {
+        if (!location.followViewport || !(reason instanceof ApiError) || reason.status !== 429) throw reason;
+        // The API's 429 includes Retry-After: 60. A later pan cancels this retry.
+        nextRegionRequestAt.current = Date.now() + 60_000;
+        await waitUntil(nextRegionRequestAt.current, signal);
+        if (signal.aborted) return;
+        candidates = await fetchCandidates();
+      }
       if (!signal.aborted) {
-        setResults(candidates.filter((place) => containsAdminPoint(area.geometry, place.longitude, place.latitude)));
+        lastCompletedClick.current = location;
+        setRegion(area);
+        setRegionPage(1);
+        setRegionSelectedPlaceId(null);
+        setResults(candidates.filter((place) =>
+          (!location.followViewport || viewportContains(location.bounds, [place.longitude, place.latitude]))
+          && containsAdminPoint(area.geometry, place.longitude, place.latitude)));
       }
     } catch (reason) {
-      if (!signal.aborted) setError(discoveryError(reason, '지역 추천을 불러오지 못했습니다. 다시 시도하세요.'));
+      if (!signal.aborted) {
+        if (reason instanceof ApiError && reason.status === 429) nextRegionRequestAt.current = Date.now() + 60_000;
+        if (!location.followViewport) {
+          setRegion(null);
+          setResults(null);
+        }
+        setError(discoveryError(reason, '지역 추천을 불러오지 못했습니다. 다시 시도하세요.'));
+      }
     } finally {
+      if (viewportRequest.current === controller) viewportRequest.current = null;
       if (!signal.aborted) setBusy(false);
     }
   }
+
+  const cancelViewportRefresh = useCallback(() => {
+    if (!viewportRequest.current) return;
+    viewportRequest.current.abort();
+    viewportRequest.current = null;
+    setBusy(false);
+    setClick(lastCompletedClick.current);
+  }, []);
 
   function changeProvider(next: DiscoveryProvider) {
     reset();
@@ -144,7 +228,7 @@ export function usePlaceDiscovery() {
   }
 
   return {
-    provider, changeProvider, search, selectRegion, reset, results, busy, error, region, click, nextPage, loadMore,
+    provider, changeProvider, search, selectRegion, cancelViewportRefresh, reset, results, busy, error, region, click, nextPage, loadMore,
     regionPlaces, regionMapPlaces, showRegionPlace, regionSelectedPlaceId,
     regionStart, regionPage, setRegionPage, regionCategory, changeRegionCategory,
     regionPageCount: Math.ceil(regionMapPlaces.length / REGION_PAGE_SIZE),

@@ -686,12 +686,18 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     }
   };
 
-  const handleRegionPick = (coords: { latitude: number; longitude: number }, zoom: number) => {
+  const followRegionViewport = Boolean(discovery.click && placesOpen && listMode === 'discover' && !editorMode && !picking && !regionPicking);
+  const { cancelViewportRefresh } = discovery;
+  useEffect(() => {
+    if (!followRegionViewport) cancelViewportRefresh();
+  }, [followRegionViewport, cancelViewportRefresh]);
+
+  const handleRegionPick = (coords: { latitude: number; longitude: number }, zoom: number, bounds: MapBounds) => {
     setRegionPicking(false);
     setPicking(false);
     setPlacesOpen(true);
     setListMode('discover');
-    void discovery.selectRegion({ ...coords, zoom });
+    void discovery.selectRegion({ ...coords, zoom, bounds });
   };
 
   useEffect(() => {
@@ -1715,6 +1721,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           onAirportError={() => setError('공항 정보를 불러오지 못했습니다. 공항 표시를 다시 켜 주세요.')}
           regionPicking={regionPicking}
           onRegionPick={handleRegionPick}
+          onRegionViewportChange={followRegionViewport
+            ? (coords, zoom, bounds) => { void discovery.selectRegion({ ...coords, zoom, bounds, followViewport: true }); }
+            : undefined}
           regionGeometry={discovery.region?.geometry ?? null}
           regionPlaces={discovery.regionMapPlaces}
           onRegionPlacePick={(place) => {

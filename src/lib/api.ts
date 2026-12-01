@@ -249,8 +249,10 @@ export function discoverTravelPlaces(query: string, options: {
   return fetchJson<TravelDiscoveredPlace[]>(`/places/discover?${params}`, { signal: options.signal }, "지도에서 장소를 찾지 못했습니다.");
 }
 
-export function getRegionRecommendations(latitude: number, longitude: number, radiusKm: number, signal: AbortSignal, areaName?: string) {
-  const params = new URLSearchParams({ lat: String(latitude), lng: String(longitude), radiusKm: String(radiusKm) });
+export function getRegionRecommendations(points: ReadonlyArray<{ latitude: number; longitude: number }>, radiusKm: number, signal: AbortSignal, areaName?: string) {
+  const [first, ...others] = points;
+  const params = new URLSearchParams({ lat: first.latitude.toFixed(5), lng: first.longitude.toFixed(5), radiusKm: String(radiusKm) });
+  for (const point of others) params.append("point", `${point.latitude.toFixed(5)},${point.longitude.toFixed(5)}`);
   if (areaName) params.set("areaName", areaName);
   return fetchJson<TravelDiscoveredPlace[]>(`/places/region-recommendations?${params}`, { signal }, "지역 추천을 불러오지 못했습니다.");
 }
