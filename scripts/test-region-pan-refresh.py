@@ -6,6 +6,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from map_qa_browser import launch_map_browser
 
 
 ORIGIN = "http://localhost:3043"
@@ -100,10 +101,7 @@ def open_region(page):
 
 def run_browser_test(test, fixture: RecommendationFixture) -> None:
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            channel="chrome",
-            args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-        )
+        browser = launch_map_browser(playwright)
         page = browser.new_page(viewport={"width": 1320, "height": 840})
         install_routes(page, fixture)
         page.goto(ORIGIN, wait_until="domcontentloaded")

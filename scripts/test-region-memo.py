@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from playwright.sync_api import Page, Route, expect, sync_playwright
+from map_qa_browser import launch_map_browser
 
 
 ORIGIN = "http://localhost:3043"
@@ -235,10 +236,7 @@ def accept_next_dialog(page: Page, action) -> str:
 
 def run_browser_test(test, fixture: MemoApiFixture, viewport: dict | None = None) -> None:
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(
-            channel="chrome",
-            args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"],
-        )
+        browser = launch_map_browser(playwright)
         page = browser.new_page(viewport=viewport or {"width": 1440, "height": 900})
         install_routes(page, fixture)
         page.goto(ORIGIN, wait_until="domcontentloaded")

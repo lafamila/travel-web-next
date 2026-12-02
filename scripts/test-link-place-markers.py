@@ -1,8 +1,9 @@
-"""Run against the local Travel dev server with Playwright and Chrome installed."""
+"""Run against the local Travel dev server with Playwright's Chromium headless shell."""
 
 from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
+from map_qa_browser import launch_map_browser
 
 
 def place(id_, name, lat, lng):
@@ -51,7 +52,7 @@ def test_link_registration(same_area=False):
                                           "Access-Control-Allow-Credentials": "true"})
 
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(channel="chrome", args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
+        browser = launch_map_browser(pw)
         page = browser.new_page(viewport={"width": 1440, "height": 900})
         page.route("**/api/**", api)
         page.route("https://tiles.openfreemap.org/styles/*", lambda r: r.fulfill(json={
