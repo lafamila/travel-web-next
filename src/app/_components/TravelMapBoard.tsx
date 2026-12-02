@@ -97,6 +97,7 @@ const ADMIN_BANDS = [
 const REGION_VIEWPORT_DEBOUNCE_MS = 400;
 const REGION_VIEWPORT_PAN_RATIO = 0.4;
 const REGION_VIEWPORT_ZOOM_DELTA = 1;
+const REGION_CLICK_DELAY_MS = 500;
 
 function regionViewport(map: MapLibreMap): RegionViewport {
   const center = map.getCenter().wrap();
@@ -225,6 +226,8 @@ export function TravelMapBoard({
   const regionViewportBaselineRef = useRef<RegionViewport | null>(null);
   const regionViewportTimerRef = useRef<number | null>(null);
   const regionViewportGenerationRef = useRef(0);
+  const regionClickTimerRef = useRef<number | null>(null);
+  const queuedRegionClickRef = useRef<(() => void) | null>(null);
   const onRegionPlacePickRef = useRef(onRegionPlacePick);
   const discoveryEnabled = Boolean(onPoiPick);
   const discoveryEnabledRef = useRef(discoveryEnabled);
@@ -240,6 +243,24 @@ export function TravelMapBoard({
   const geolocationTriggeredRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
 
+  const clearQueuedRegionClick = useCallback(() => {
+    if (regionClickTimerRef.current !== null) {
+      window.clearTimeout(regionClickTimerRef.current);
+      regionClickTimerRef.current = null;
+    }
+    queuedRegionClickRef.current = null;
+  }, []);
+
+  const flushQueuedRegionClick = useCallback(() => {
+    const queuedClick = queuedRegionClickRef.current;
+    if (!queuedClick) return;
+    if (regionClickTimerRef.current !== null) {
+      window.clearTimeout(regionClickTimerRef.current);
+      regionClickTimerRef.current = null;
+    }
+    queuedClick();
+  }, []);
+
   const clearQueuedRegionViewportChange = useCallback(() => {
     regionViewportGenerationRef.current += 1;
     if (regionViewportTimerRef.current !== null) {
@@ -249,11 +270,12 @@ export function TravelMapBoard({
   }, []);
 
   const resetRegionViewportTracking = useCallback((map = mapRef.current) => {
+    clearQueuedRegionClick();
     clearQueuedRegionViewportChange();
     regionViewportBaselineRef.current = map && regionViewportChangeActiveRef.current
       ? regionViewport(map)
       : null;
-  }, [clearQueuedRegionViewportChange]);
+  }, [clearQueuedRegionClick, clearQueuedRegionViewportChange]);
 
   const queueRegionViewportChange = useCallback((map: MapLibreMap) => {
     clearQueuedRegionViewportChange();
@@ -280,9 +302,13 @@ export function TravelMapBoard({
     }, REGION_VIEWPORT_DEBOUNCE_MS);
   }, [clearQueuedRegionViewportChange]);
 
-  const regionActionRef = useRef((event: MouseEvent, coords: FloatingPanelAnchor) => {
+  const regionActionRef = useRef((
+    event: MouseEvent,
+    coords: FloatingPanelAnchor,
+    allowExplicit = true,
+  ) => {
     const modified = event.metaKey || event.ctrlKey;
-    const explicit = regionPickingRef.current && !regionPickConsumedRef.current;
+    const explicit = allowExplicit && regionPickingRef.current && !regionPickConsumedRef.current;
     if (!modified && !explicit) return false;
     const recent = recentRegionActionRef.current;
     const now = window.performance.now();
@@ -298,6 +324,33 @@ export function TravelMapBoard({
     onRegionPickRef.current(coords, viewport.zoom, viewport.bounds, 'discover');
     return true;
   });
+
+  const queueRegionClick = useCallback((
+    map: MapLibreMap,
+    coords: FloatingPanelAnchor,
+    mode: RegionSelectionMode,
+  ) => {
+    clearQueuedRegionClick();
+    if (map.isMoving()) return;
+    const commitRegionClick = () => {
+      if (queuedRegionClickRef.current !== commitRegionClick) return;
+      queuedRegionClickRef.current = null;
+      regionClickTimerRef.current = null;
+      if (mapRef.current !== map || map.isMoving() || suppressClickRef.current) return;
+      if (mode === 'discover') {
+        if (!regionPickingRef.current || regionPickConsumedRef.current) return;
+        regionPickConsumedRef.current = true;
+      } else if (regionPickingRef.current || pickingRef.current) {
+        return;
+      }
+      airportOverlayRef.current?.closePopup();
+      const viewport = regionViewport(map);
+      resetRegionViewportTracking(map);
+      onRegionPickRef.current(coords, viewport.zoom, viewport.bounds, mode);
+    };
+    queuedRegionClickRef.current = commitRegionClick;
+    regionClickTimerRef.current = window.setTimeout(commitRegionClick, REGION_CLICK_DELAY_MS);
+  }, [clearQueuedRegionClick, resetRegionViewportTracking]);
 
   useEffect(() => {
     onMapPickRef.current = onMapPick;
@@ -320,14 +373,16 @@ export function TravelMapBoard({
   }, [onRegionViewportChange, resetRegionViewportTracking]);
 
   useEffect(() => {
+    clearQueuedRegionClick();
     pickingRef.current = picking;
     if (picking) {
       resetRegionViewportTracking();
       airportOverlayRef.current?.closePopup();
     }
-  }, [picking, resetRegionViewportTracking]);
+  }, [clearQueuedRegionClick, picking, resetRegionViewportTracking]);
 
   useEffect(() => {
+    clearQueuedRegionClick();
     const wasPicking = regionPickingRef.current;
     regionPickingRef.current = regionPicking;
     if (!regionPicking || !wasPicking) regionPickConsumedRef.current = false;
@@ -335,7 +390,7 @@ export function TravelMapBoard({
       resetRegionViewportTracking();
       airportOverlayRef.current?.closePopup();
     }
-  }, [regionPicking, resetRegionViewportTracking]);
+  }, [clearQueuedRegionClick, regionPicking, resetRegionViewportTracking]);
 
   useEffect(() => {
     onAirportErrorRef.current = onAirportError;
@@ -400,6 +455,7 @@ export function TravelMapBoard({
       if (suppressClickRef.current) return;
       if (regionActionRef.current(event, { latitude: place.latitude, longitude: place.longitude })) return;
       airportOverlay.closePopup();
+      resetRegionViewportTracking(map);
       onRegionPlacePickRef.current(place);
     });
     regionOverlayRef.current = regionOverlay;
@@ -427,6 +483,12 @@ export function TravelMapBoard({
     });
     let locationTimer: number | undefined;
     let dragResetTimer: number | undefined;
+    const isMapTarget = (target: EventTarget | null) =>
+      target instanceof Node && map.getContainer().contains(target);
+    const handleSupersedingInput = (event: Event) => {
+      if (isMapTarget(event.target)) clearQueuedRegionClick();
+      else flushQueuedRegionClick();
+    };
     const handleCanvasKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Enter' || !regionPickingRef.current || regionPickConsumedRef.current) return;
       event.preventDefault();
@@ -449,6 +511,8 @@ export function TravelMapBoard({
       const point = map.unproject([event.clientX - bounds.left, event.clientY - bounds.top]).wrap();
       regionActionRef.current(event, { latitude: point.lat, longitude: point.lng });
     };
+    window.addEventListener('pointerdown', handleSupersedingInput, true);
+    window.addEventListener('keydown', handleSupersedingInput, true);
     canvas.addEventListener('keydown', handleCanvasKeyDown);
     canvas.addEventListener('contextmenu', handleCanvasContextMenu);
     map.on('load', () => {
@@ -465,7 +529,19 @@ export function TravelMapBoard({
     map.on('click', (event: MapMouseEvent) => {
       if (suppressClickRef.current) return;
       const point = event.lngLat.wrap();
-      if (regionActionRef.current(event.originalEvent, { latitude: point.lat, longitude: point.lng })) return;
+      if (regionActionRef.current(
+        event.originalEvent,
+        { latitude: point.lat, longitude: point.lng },
+        false,
+      )) return;
+      if (regionPickingRef.current && !regionPickConsumedRef.current) {
+        if (event.originalEvent.detail > 1) {
+          clearQueuedRegionClick();
+          return;
+        }
+        queueRegionClick(map, { latitude: point.lat, longitude: point.lng }, 'discover');
+        return;
+      }
       if (airportOverlay.handleClick(event)) {
         resetRegionViewportTracking(map);
         return;
@@ -495,16 +571,15 @@ export function TravelMapBoard({
           return;
         }
       }
-      const viewport = regionViewport(map);
-      resetRegionViewportTracking(map);
-      onRegionPickRef.current(
-        { latitude: point.lat, longitude: point.lng },
-        viewport.zoom,
-        viewport.bounds,
-        'saved',
-      );
+      if (event.originalEvent.detail > 1) {
+        clearQueuedRegionClick();
+        return;
+      }
+      queueRegionClick(map, { latitude: point.lat, longitude: point.lng }, 'saved');
     });
+    map.on('dblclick', clearQueuedRegionClick);
     map.on('dragstart', () => {
+      clearQueuedRegionClick();
       window.clearTimeout(dragResetTimer);
       suppressClickRef.current = true;
     });
@@ -513,7 +588,10 @@ export function TravelMapBoard({
         suppressClickRef.current = false;
       }, 0);
     });
-    map.on('movestart', clearQueuedRegionViewportChange);
+    map.on('movestart', () => {
+      clearQueuedRegionClick();
+      clearQueuedRegionViewportChange();
+    });
     map.on('moveend', (event) => {
       if (!event.originalEvent) {
         resetRegionViewportTracking(map);
@@ -525,7 +603,10 @@ export function TravelMapBoard({
     return () => {
       window.clearTimeout(locationTimer);
       window.clearTimeout(dragResetTimer);
+      clearQueuedRegionClick();
       clearQueuedRegionViewportChange();
+      window.removeEventListener('pointerdown', handleSupersedingInput, true);
+      window.removeEventListener('keydown', handleSupersedingInput, true);
       canvas.removeEventListener('keydown', handleCanvasKeyDown);
       canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
       resizeObserver.disconnect();
@@ -542,7 +623,14 @@ export function TravelMapBoard({
       map.remove();
       mapRef.current = null;
     };
-  }, [clearQueuedRegionViewportChange, queueRegionViewportChange, resetRegionViewportTracking]);
+  }, [
+    clearQueuedRegionClick,
+    clearQueuedRegionViewportChange,
+    flushQueuedRegionClick,
+    queueRegionClick,
+    queueRegionViewportChange,
+    resetRegionViewportTracking,
+  ]);
 
   useEffect(() => {
     airportOverlayRef.current?.setEnabled(airportLayer);

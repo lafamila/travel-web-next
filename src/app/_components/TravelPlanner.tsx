@@ -210,6 +210,7 @@ type EditorMode = 'create' | 'edit' | null;
 type ExpectationFilter = 'all' | TravelPlaceExpectation;
 type VisitFilter = 'all' | 'unvisited' | 'visited';
 type PlaceListScope = { bounds?: MapBounds; keyword?: string };
+type PlaceListState = { status: 'loading' | 'ready' } | { status: 'error'; scope: PlaceListScope };
 
 interface TravelPlannerProps {
   ownerFilter: TravelAccountInterface | null;
@@ -219,6 +220,7 @@ interface TravelPlannerProps {
 export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlannerProps) {
   const { user } = useAuth();
   const [places, setPlaces] = useState<TravelPlaceInterface[]>([]);
+  const [placeListState, setPlaceListState] = useState<PlaceListState>({ status: 'loading' });
   const [courses, setCourses] = useState<TravelCourseInterface[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
@@ -308,6 +310,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       containsAdminPoint(area.geometry, place.longitude, place.latitude)) : displayedPlaces;
   }, [displayedPlaces, discovery.region]);
   const resolvingBoundary = Boolean(discovery.click && discovery.busy && !discovery.region);
+  const savedListBusy = resolvingBoundary || placeListState.status === 'loading';
+  const savedListReady = !resolvingBoundary && placeListState.status === 'ready';
   const pageCount = Math.max(1, Math.ceil(savedRegionPlaces.length / PLACES_PER_PAGE));
   const currentPage = Math.min(placePage, pageCount);
   const pagePlaces = savedRegionPlaces.slice((currentPage - 1) * PLACES_PER_PAGE, currentPage * PLACES_PER_PAGE);
@@ -375,28 +379,39 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     syncPlacePhotos(place);
   };
 
-  const refreshPlaceList = async (scope: PlaceListScope) => {
+  const refreshPlaceList = async (requestedScope: PlaceListScope) => {
+    // Even while the polygon is resolving, a viewport-only list cannot give a region total.
+    const scope = (discovery.region || resolvingBoundary) && requestedScope.bounds
+      ? { keyword: requestedScope.keyword } : requestedScope;
     const request = ++placeListRequest.current;
     pendingPlaceScope.current = scope;
+    setPlaceListState({ status: 'loading' });
     try {
       const list = await getTravelPlaces(scope.bounds, scope.keyword);
       if (request !== placeListRequest.current) return null;
       appliedPlaceScope.current = scope;
       setKeywordFilter(scope.keyword ?? null);
       setPlaces(list);
+      setPlaceListState({ status: 'ready' });
       return list;
     } catch (reason) {
       if (request !== placeListRequest.current) return null;
+      setPlaceListState({ status: 'error', scope });
       throw reason;
     } finally {
       if (request === placeListRequest.current) pendingPlaceScope.current = null;
     }
   };
 
+  const reloadSavedPlaces = (scope: PlaceListScope) => {
+    // Standalone list reads report failures and offer a scoped retry in the sidebar.
+    void refreshPlaceList(scope).catch(() => undefined);
+  };
+
   const loadTravelData = async (
     preferredPlaceId?: string | null,
     preferredCourseId?: string,
-    scope = appliedPlaceScope.current,
+    scope = pendingPlaceScope.current ?? appliedPlaceScope.current,
   ) => {
     setIsLoading(true);
     setError(null);
@@ -454,7 +469,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
   const handleRefreshPlaces = () => {
     setPlacePage(1);
-    const scope = keywordFilter ? { keyword: keywordFilter } : { bounds: discovery.region ? undefined : readBoundsRef.current?.() };
+    const scope = keywordFilter ? { keyword: keywordFilter } : { bounds: readBoundsRef.current?.() };
     void loadTravelData(undefined, undefined, scope);
   };
 
@@ -703,7 +718,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setIsResolving(true);
     setError(null);
     try {
-      if (!(await refreshPlaceList({ bounds: worldwide || discovery.region ? undefined : readBoundsRef.current?.() }))) return;
+      if (!(await refreshPlaceList({ bounds: worldwide ? undefined : readBoundsRef.current?.() }))) return;
       setPlacePage(1);
     } catch (lookupError) {
       setError(
@@ -739,9 +754,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     // "이 지역 검색" may have loaded only the viewport, which can cut across a district.
     const source = pendingPlaceScope.current ?? appliedPlaceScope.current;
     if (source.bounds) {
-      void refreshPlaceList({ keyword: source.keyword }).catch(() => {
-        setError('선택 지역의 저장 장소를 불러오지 못했습니다. 이 지역 검색으로 다시 시도하세요.');
-      });
+      reloadSavedPlaces({ keyword: source.keyword });
     }
     void discovery.selectRegion({ ...coords, zoom, bounds }, mode);
   };
@@ -1607,10 +1620,16 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
               {keywordFilter && <button type="button" onClick={() => void clearKeywordFilter()} disabled={isResolving} aria-label="검색 필터 해제"><span>{keywordFilter}</span><X size={13} /></button>}
             </div>
           )}
-          <div className="travel-place-list" aria-label="저장한 장소 목록" aria-busy={isLoading || isResolving || resolvingBoundary}>
-            {resolvingBoundary && <p className="travel-list-state" role="status">행정 경계 확인 중</p>}
+          <div className="travel-place-list" aria-label="저장한 장소 목록" aria-busy={savedListBusy}>
+            {savedListBusy && <p className="travel-list-state" role="status">{resolvingBoundary ? '행정 경계 확인 중' : '저장한 장소를 불러오는 중'}</p>}
+            {!savedListBusy && placeListState.status === 'error' && (
+              <p className="travel-list-state travel-list-error" role="alert">
+                저장한 장소를 불러오지 못했습니다.{' '}
+                <button type="button" className="underline" onClick={() => { setError(null); reloadSavedPlaces(placeListState.scope); }}>다시 시도</button>
+              </p>
+            )}
             {discovery.click && discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error}</p>}
-            {!resolvingBoundary && pagePlaces.map((place) => {
+            {savedListReady && pagePlaces.map((place) => {
               const image = getPlaceImage(place);
               const selected = selectedPlaceId === place.id || selectedPlaceIds.includes(place.id);
               const category = TRAVEL_PLACE_CATEGORIES.find((item) => item.value === place.category)?.label;
@@ -1625,11 +1644,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                 </button>
               );
             })}
-            {!isLoading && !resolvingBoundary && pagePlaces.length === 0 && <p className="travel-list-state">{discovery.region ? '이 행정구역에 조건에 맞는 저장 장소가 없습니다.' : hasPlaceFilters ? '검색 결과가 없습니다.' : '저장된 장소가 없습니다.'}</p>}
+            {savedListReady && pagePlaces.length === 0 && <p className="travel-list-state">{discovery.region ? '이 행정구역에 조건에 맞는 저장 장소가 없습니다.' : hasPlaceFilters ? '검색 결과가 없습니다.' : '저장된 장소가 없습니다.'}</p>}
           </div>
           <div className="travel-pagination" aria-label="장소 목록 페이지">
-            <span aria-live="polite">{!resolvingBoundary && `${savedRegionPlaces.length.toLocaleString()}곳`}</span>
-            {!resolvingBoundary && pageCount > 1 && <div>
+            <span aria-live="polite">{savedListReady && `${savedRegionPlaces.length.toLocaleString()}곳`}</span>
+            {savedListReady && pageCount > 1 && <div>
               <button type="button" className="travel-icon" title="이전 페이지" aria-label="이전 페이지" disabled={currentPage <= 1} onClick={() => setPlacePage(currentPage - 1)}><ChevronLeft size={16} /></button>
               <span>{currentPage} / {pageCount}</span>
               <button type="button" className="travel-icon" title="다음 페이지" aria-label="다음 페이지" disabled={currentPage >= pageCount} onClick={() => setPlacePage(currentPage + 1)}><ChevronRight size={16} /></button>
@@ -1822,8 +1841,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         />
         <div className="travel-map-actions" ref={setMapActions}>
           {!placesOpen && <button type="button" className="travel-icon" title="장소 목록 펼치기" aria-label="장소 목록 펼치기" onClick={() => setPlacesOpen(true)}><PanelLeftOpen size={17} /></button>}
-          <button type="button" className="travel-icon" title="이 지역 검색" aria-label="이 지역 검색" disabled={isLoading || isResolving} onClick={handleRefreshPlaces}>
-            {isLoading ? <LoaderCircle size={17} className="animate-spin" /> : <Scan size={17} />}
+          <button type="button" className="travel-icon" title="이 지역 검색" aria-label="이 지역 검색" disabled={isLoading || isResolving || placeListState.status === 'loading'} onClick={handleRefreshPlaces}>
+            {isLoading || placeListState.status === 'loading' ? <LoaderCircle size={17} className="animate-spin" /> : <Scan size={17} />}
           </button>
           <button type="button" className="travel-icon" title="행정 경계" aria-label="행정 경계" aria-pressed={boundaries} onClick={() => setBoundaries((enabled) => !enabled)}><Layers2 size={17} /></button>
           <button type="button" className="travel-icon" title="공항 표시" aria-label="공항 표시" aria-pressed={airportLayer} onClick={() => setAirportLayer((enabled) => !enabled)}><Plane size={17} /></button>

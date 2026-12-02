@@ -2,8 +2,9 @@
 
 All API traffic is fulfilled in-memory. The suite proves that a plain empty-map
 click scopes saved places without reading recommendations, while the modifier
-shortcut additionally enters discovery. No user/production Travel or Todo data
-is contacted.
+shortcut additionally enters discovery. It also exercises double-click gesture
+suppression and saved-list loading/error states. No user/production Travel or
+Todo data is contacted.
 """
 
 from dataclasses import dataclass, field
@@ -38,6 +39,7 @@ SAVED_PLACES = [
       for index in range(1, 10)],
     {**saved_place(10, 35.1796, 129.0756), "name": "부산 저장 10", "address": "부산"},
 ]
+BOUNDED_SAVED_PLACES = SAVED_PLACES[:2]
 
 
 @dataclass
@@ -45,11 +47,28 @@ class SelectionFixture:
     recommendation_reads: list[dict] = field(default_factory=list)
     place_reads: list[dict] = field(default_factory=list)
     memo_binding_reads: list[str] = field(default_factory=list)
+    held_place_routes: list[Route] = field(default_factory=list)
+    hold_next_broad_place_read: bool = False
+    fail_next_broad_place_read: bool = False
+
+    @staticmethod
+    def response_headers() -> dict[str, str]:
+        return {"Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Credentials": "true"}
+
+    def hold_next_broad_read(self) -> None:
+        self.hold_next_broad_place_read = True
+
+    def fail_next_broad_read(self) -> None:
+        self.fail_next_broad_place_read = True
+
+    def release_broad_read(self) -> None:
+        assert len(self.held_place_routes) == 1
+        self.held_place_routes.pop().fulfill(json=SAVED_PLACES, headers=self.response_headers())
 
     def handle(self, route: Route) -> None:
         request = route.request
         url = urlsplit(request.url)
-        headers = {"Access-Control-Allow-Origin": ORIGIN, "Access-Control-Allow-Credentials": "true"}
+        headers = self.response_headers()
         memo_match = MEMO_ROUTE.fullmatch(url.path)
         if memo_match:
             assert request.method == "GET"
@@ -61,8 +80,18 @@ class SelectionFixture:
             return
         if url.path.endswith("/places"):
             assert request.method == "GET"
-            self.place_reads.append(parse_qs(url.query))
-            route.fulfill(json=SAVED_PLACES, headers=headers)
+            query = parse_qs(url.query)
+            self.place_reads.append(query)
+            bounded = "sw_lat" in query
+            if not bounded and self.hold_next_broad_place_read:
+                self.hold_next_broad_place_read = False
+                self.held_place_routes.append(route)
+                return
+            if not bounded and self.fail_next_broad_place_read:
+                self.fail_next_broad_place_read = False
+                route.fulfill(status=500, json={"message": "fixture broad read failed"}, headers=headers)
+                return
+            route.fulfill(json=BOUNDED_SAVED_PLACES if bounded else SAVED_PLACES, headers=headers)
             return
         if "/places/saved-" in url.path and request.method == "GET":
             place_id = url.path.rsplit("/", 1)[-1]
@@ -118,7 +147,7 @@ def jump_to_test_region(page: Page) -> None:
       }
       throw new Error('Map not available');
     }""")
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(1_200)
 
 
 def canvas_click(page: Page, *, modifier: str | None = None) -> None:
@@ -132,6 +161,71 @@ def canvas_click(page: Page, *, modifier: str | None = None) -> None:
     finally:
         if modifier:
             page.keyboard.up(modifier)
+    page.wait_for_timeout(600)
+
+
+def canvas_double_click(page: Page) -> None:
+    canvas = page.locator(".maplibregl-canvas")
+    expect(canvas).to_be_visible(timeout=20_000)
+    box = canvas.bounding_box()
+    page.mouse.dblclick(box["x"] + box["width"] / 2 + 100, box["y"] + box["height"] / 2)
+
+
+def canvas_slow_double_click(page: Page) -> None:
+    canvas = page.locator(".maplibregl-canvas")
+    expect(canvas).to_be_visible(timeout=20_000)
+    box = canvas.bounding_box()
+    x = box["x"] + box["width"] / 2 + 100
+    y = box["y"] + box["height"] / 2
+    page.mouse.click(x, y)
+    page.wait_for_timeout(350)
+    page.mouse.move(x, y)
+    page.mouse.down(click_count=2)
+    page.mouse.up(click_count=2)
+
+
+def map_zoom(page: Page) -> float:
+    return page.evaluate("""() => {
+      const element = document.querySelector('.travel-map');
+      const canvas = document.querySelector('.maplibregl-canvas');
+      const fiber = Object.keys(element).find(key => key.startsWith('__reactFiber$'));
+      for (let node = element[fiber]; node; node = node.return) {
+        for (let hook = node.memoizedState; hook; hook = hook.next) {
+          const map = hook.memoizedState?.current;
+          if (map?.getZoom && map.getCanvas() === canvas) return map.getZoom();
+        }
+      }
+      throw new Error('Map not available');
+    }""")
+
+
+def observe_saved_tab_transitions(page: Page) -> None:
+    page.evaluate("""() => {
+      const saved = [...document.querySelectorAll('button')]
+        .find(element => element.textContent?.includes('저장한 장소'));
+      if (!saved) throw new Error('Saved tab not available');
+      window.__qaSavedTabTransitions = [];
+      new MutationObserver(() => {
+        window.__qaSavedTabTransitions.push(saved.getAttribute('aria-pressed'));
+      }).observe(saved, {attributes: true, attributeFilter: ['aria-pressed']});
+    }""")
+
+
+def load_bounded_saved_list(page: Page, fixture: SelectionFixture) -> None:
+    jump_to_test_region(page)
+    page.get_by_role("button", name="이 지역 검색").click()
+    saved_count(page, len(BOUNDED_SAVED_PLACES))
+    assert "sw_lat" in fixture.place_reads[-1]
+
+
+def expect_saved_list_pending_without_results(page: Page) -> None:
+    saved_list = page.get_by_label("저장한 장소 목록")
+    expect(saved_list).to_have_attribute("aria-busy", "true")
+    expect(saved_list.get_by_role("status")).to_have_text("저장한 장소를 불러오는 중")
+    expect(saved_list.locator(".travel-place-row")).to_have_count(0)
+    expect(saved_list).not_to_contain_text("저장된 장소가 없습니다.")
+    expect(saved_list).not_to_contain_text("이 행정구역에 조건에 맞는 저장 장소가 없습니다.")
+    expect(page.get_by_label("장소 목록 페이지")).to_have_text("")
 
 
 def saved_count(page: Page, count: int) -> None:
@@ -212,6 +306,86 @@ def test_tab_switch_fetches_recommendations_but_retains_region() -> None:
     run_browser(verify)
 
 
+def test_discovery_empty_map_double_click_only_zooms_and_next_plain_click_selects_saved_region() -> None:
+    def verify(page: Page, fixture: SelectionFixture) -> None:
+        jump_to_test_region(page)
+        page.get_by_role("button", name="새 장소 찾기").click()
+        expect_discover_tab(page)
+        expect(page.get_by_label("지도 검색 결과")).to_be_visible()
+
+        observe_saved_tab_transitions(page)
+        zoom_before = map_zoom(page)
+        place_read_count = len(fixture.place_reads)
+        canvas_double_click(page)
+        page.wait_for_timeout(700)
+
+        assert map_zoom(page) > zoom_before
+        expect_discover_tab(page)
+        assert page.evaluate("window.__qaSavedTabTransitions") == []
+        assert len(fixture.place_reads) == place_read_count
+
+        zoom_before_slow_press = map_zoom(page)
+        canvas_slow_double_click(page)
+        page.wait_for_timeout(700)
+
+        assert map_zoom(page) > zoom_before_slow_press
+        expect_discover_tab(page)
+        expect(page.get_by_label("지도 검색 결과")).to_be_visible()
+        assert page.evaluate("window.__qaSavedTabTransitions") == []
+        assert len(fixture.place_reads) == place_read_count
+
+        canvas_click(page)
+        expect_saved_tab(page)
+        expect(page.get_by_role("button", name=re.compile(r".+ Todo 메모 열기$"))).to_be_visible(timeout=20_000)
+        assert page.evaluate("window.__qaSavedTabTransitions") == ["true"]
+
+    run_browser(verify)
+
+
+def test_region_selection_hides_bounded_rows_while_broader_saved_list_is_pending() -> None:
+    def verify(page: Page, fixture: SelectionFixture) -> None:
+        load_bounded_saved_list(page, fixture)
+        fixture.hold_next_broad_read()
+
+        canvas_click(page)
+        expect_saved_list_pending_without_results(page)
+        assert len(fixture.held_place_routes) == 1
+
+        fixture.release_broad_read()
+        saved_count(page, 9)
+        expect(page.get_by_label("저장한 장소 목록")).not_to_contain_text("부산 저장 10")
+
+    run_browser(verify)
+
+
+def test_failed_broader_saved_list_read_shows_scoped_retry_for_same_scope() -> None:
+    def verify(page: Page, fixture: SelectionFixture) -> None:
+        load_bounded_saved_list(page, fixture)
+        fixture.fail_next_broad_read()
+        reads_before_selection = len(fixture.place_reads)
+
+        canvas_click(page)
+        saved_list = page.get_by_label("저장한 장소 목록")
+        expect(saved_list).to_have_attribute("aria-busy", "false")
+        alert = saved_list.get_by_role("alert")
+        expect(alert).to_contain_text("저장한 장소를 불러오지 못했습니다.")
+        retry = alert.get_by_role("button", name="다시 시도")
+        expect(retry).to_be_visible()
+        expect(saved_list.locator(".travel-place-row")).to_have_count(0)
+        expect(saved_list).not_to_contain_text("저장된 장소가 없습니다.")
+        expect(saved_list).not_to_contain_text("이 행정구역에 조건에 맞는 저장 장소가 없습니다.")
+        expect(page.get_by_label("장소 목록 페이지")).to_have_text("")
+        assert len(fixture.place_reads) == reads_before_selection + 1
+        failed_scope = fixture.place_reads[-1]
+
+        retry.click()
+        saved_count(page, 9)
+        assert fixture.place_reads[-1] == failed_scope
+        assert len(fixture.place_reads) == reads_before_selection + 2
+
+    run_browser(verify)
+
+
 def test_modifier_click_matches_plain_select_then_discover() -> None:
     def verify(page: Page, fixture: SelectionFixture) -> None:
         jump_to_test_region(page)
@@ -268,7 +442,10 @@ def test_selected_region_memo_remains_reachable_when_sidebar_is_collapsed() -> N
 if __name__ == "__main__":
     test_plain_click_scopes_saved_places_without_recommendations()
     test_tab_switch_fetches_recommendations_but_retains_region()
+    test_discovery_empty_map_double_click_only_zooms_and_next_plain_click_selects_saved_region()
+    test_region_selection_hides_bounded_rows_while_broader_saved_list_is_pending()
+    test_failed_broader_saved_list_read_shows_scoped_retry_for_same_scope()
     test_modifier_click_matches_plain_select_then_discover()
     test_saved_marker_keeps_original_place_action()
     test_selected_region_memo_remains_reachable_when_sidebar_is_collapsed()
-    print("Passed: plain selection, saved scope, tab transition, modifier shortcut, marker behavior, and collapsed memo access")
+    print("Passed: selection gestures, saved scope loading and retry, tab transitions, markers, and collapsed memo access")
