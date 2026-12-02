@@ -57,6 +57,7 @@ import type {
   TravelCourseImportPayloadInterface,
   TravelCourseInterface,
   DiscoveryProvider,
+  TravelDiscoveredPlace,
   TravelAccountInterface,
   TravelMapLinkResolutionInterface,
   TravelPlaceCategory,
@@ -71,7 +72,7 @@ import { TagEditor } from '@/components/ui/TagEditor';
 import { useAuth } from '@/contexts/AuthContext';
 import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
-import { regionMemoTarget } from '@/lib/mapAdminSelection';
+import { containsAdminPoint, regionMemoTarget, type RegionSelectionMode } from '@/lib/mapAdminSelection';
 
 const TravelMapBoard = dynamic(
   () => import('./TravelMapBoard').then((module) => module.TravelMapBoard),
@@ -181,6 +182,7 @@ const DEFAULT_CENTER = {
 };
 const COURSES_ENABLED = false;
 const PLACES_PER_PAGE = 8;
+const EMPTY_REGION_PLACES: TravelDiscoveredPlace[] = [];
 
 const DEFAULT_PLACE_FORM = {
   name: '',
@@ -225,6 +227,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [expectationFilter, setExpectationFilter] = useState<ExpectationFilter>('all');
   const [visitFilter, setVisitFilter] = useState<VisitFilter>('all');
   const [placesOpen, setPlacesOpen] = useState(true);
+  const [mapActions, setMapActions] = useState<HTMLDivElement | null>(null);
   const [placePage, setPlacePage] = useState(1);
   const [listMode, setListMode] = useState<'saved' | 'discover'>('saved');
   const [discoveryQuery, setDiscoveryQuery] = useState('');
@@ -284,8 +287,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [isSaving, setIsSaving] = useState(false);
   const [isResolving, setIsResolving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const boundsRef = useRef<MapBounds | null>(null);
+  const readBoundsRef = useRef<(() => MapBounds | undefined) | null>(null);
   const appliedPlaceScope = useRef<PlaceListScope>({});
+  const pendingPlaceScope = useRef<PlaceListScope | null>(null);
   const placeListRequest = useRef(0);
 
   const selectedPlace = places.find((place) => place.id === selectedPlaceId) ?? null;
@@ -297,9 +301,16 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     );
     return matchesOwner && matchesExpectation && matchesVisit;
   }), [places, ownerFilter, expectationFilter, visitFilter]);
-  const pageCount = Math.max(1, Math.ceil(displayedPlaces.length / PLACES_PER_PAGE));
+  // A region narrows the sidebar, not the saved markers available to click on the map.
+  const savedRegionPlaces = useMemo(() => {
+    const area = discovery.region;
+    return area ? displayedPlaces.filter((place) =>
+      containsAdminPoint(area.geometry, place.longitude, place.latitude)) : displayedPlaces;
+  }, [displayedPlaces, discovery.region]);
+  const resolvingBoundary = Boolean(discovery.click && discovery.busy && !discovery.region);
+  const pageCount = Math.max(1, Math.ceil(savedRegionPlaces.length / PLACES_PER_PAGE));
   const currentPage = Math.min(placePage, pageCount);
-  const pagePlaces = displayedPlaces.slice((currentPage - 1) * PLACES_PER_PAGE, currentPage * PLACES_PER_PAGE);
+  const pagePlaces = savedRegionPlaces.slice((currentPage - 1) * PLACES_PER_PAGE, currentPage * PLACES_PER_PAGE);
   const hasPlaceFilters = Boolean(keywordFilter) || expectationFilter !== 'all' || visitFilter !== 'all';
   const selectedCourse = courses.find((course) => course.id === selectedCourseId) ?? null;
   const canResolveMapLink = user?.permission === 'admin' || user?.permission === 'superadmin';
@@ -366,12 +377,20 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
   const refreshPlaceList = async (scope: PlaceListScope) => {
     const request = ++placeListRequest.current;
-    const list = await getTravelPlaces(scope.bounds, scope.keyword);
-    if (request !== placeListRequest.current) return null;
-    appliedPlaceScope.current = scope;
-    setKeywordFilter(scope.keyword ?? null);
-    setPlaces(list);
-    return list;
+    pendingPlaceScope.current = scope;
+    try {
+      const list = await getTravelPlaces(scope.bounds, scope.keyword);
+      if (request !== placeListRequest.current) return null;
+      appliedPlaceScope.current = scope;
+      setKeywordFilter(scope.keyword ?? null);
+      setPlaces(list);
+      return list;
+    } catch (reason) {
+      if (request !== placeListRequest.current) return null;
+      throw reason;
+    } finally {
+      if (request === placeListRequest.current) pendingPlaceScope.current = null;
+    }
   };
 
   const loadTravelData = async (
@@ -433,13 +452,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     }
   };
 
-  const handleBoundsChange = useCallback((bounds: MapBounds) => {
-    boundsRef.current = bounds;
-  }, []);
-
   const handleRefreshPlaces = () => {
     setPlacePage(1);
-    const scope = keywordFilter ? { keyword: keywordFilter } : { bounds: boundsRef.current ?? undefined };
+    const scope = keywordFilter ? { keyword: keywordFilter } : { bounds: discovery.region ? undefined : readBoundsRef.current?.() };
     void loadTravelData(undefined, undefined, scope);
   };
 
@@ -662,7 +677,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         setEditorMode(null);
         setDraftPosition(null);
       }
-      const firstMatch = matches.find((place) => !ownerFilter || place.ownerAccountId === ownerFilter.accountId);
+      const firstMatch = matches.find((place) =>
+        (!ownerFilter || place.ownerAccountId === ownerFilter.accountId)
+        && (!discovery.region || containsAdminPoint(discovery.region.geometry, place.longitude, place.latitude)));
       if (firstMatch) {
         setCenter({
           latitude: firstMatch.latitude,
@@ -686,7 +703,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setIsResolving(true);
     setError(null);
     try {
-      if (!(await refreshPlaceList({ bounds: worldwide ? undefined : boundsRef.current ?? undefined }))) return;
+      if (!(await refreshPlaceList({ bounds: worldwide || discovery.region ? undefined : readBoundsRef.current?.() }))) return;
       setPlacePage(1);
     } catch (lookupError) {
       setError(
@@ -705,12 +722,28 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     if (!followRegionViewport) cancelViewportRefresh();
   }, [followRegionViewport, cancelViewportRefresh]);
 
-  const handleRegionPick = (coords: { latitude: number; longitude: number }, zoom: number, bounds: MapBounds) => {
+  const selectListMode = (mode: RegionSelectionMode) => {
+    if (mode === listMode) return;
+    setListMode(mode);
+    setRegionPicking(false);
+    setPlacePage(1);
+    void discovery.switchRegionMode(mode);
+  };
+
+  const handleRegionPick = (coords: { latitude: number; longitude: number }, zoom: number, bounds: MapBounds, mode: RegionSelectionMode) => {
     setRegionPicking(false);
     setPicking(false);
     setPlacesOpen(true);
-    setListMode('discover');
-    void discovery.selectRegion({ ...coords, zoom, bounds });
+    setListMode(mode);
+    setPlacePage(1);
+    // "이 지역 검색" may have loaded only the viewport, which can cut across a district.
+    const source = pendingPlaceScope.current ?? appliedPlaceScope.current;
+    if (source.bounds) {
+      void refreshPlaceList({ keyword: source.keyword }).catch(() => {
+        setError('선택 지역의 저장 장소를 불러오지 못했습니다. 이 지역 검색으로 다시 시도하세요.');
+      });
+    }
+    void discovery.selectRegion({ ...coords, zoom, bounds }, mode);
   };
 
   useEffect(() => {
@@ -1501,21 +1534,22 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         </button>
       </div>
       <div className="travel-list-tabs" aria-label="검색 범위">
-        <button type="button" aria-pressed={listMode === 'saved'} onClick={() => { setListMode('saved'); discovery.reset(); setRegionPicking(false); }}><MapPin size={15} /> 저장한 장소</button>
-        <button type="button" aria-pressed={listMode === 'discover'} onClick={() => setListMode('discover')}><Globe size={15} /> 새 장소 찾기</button>
+        <button type="button" aria-pressed={listMode === 'saved'} onClick={() => selectListMode('saved')}><MapPin size={15} /> 저장한 장소</button>
+        <button type="button" aria-pressed={listMode === 'discover'} onClick={() => selectListMode('discover')}><Globe size={15} /> 새 장소 찾기</button>
       </div>
-      {listMode === 'discover' && discovery.click ? (
+      {discovery.click && (
         <div className="travel-region-heading">
           <MapPinned size={17} aria-hidden="true" />
-          <div><small>지역 추천 · 리뷰 기준</small><strong>{discovery.region?.name || '선택한 지역'}</strong></div>
-          <select className="travel-region-category" aria-label="추천 카테고리 필터" value={discovery.regionCategory}
+          <div><small>{listMode === 'saved' ? '저장한 장소 · 선택 지역' : '지역 추천 · 리뷰 기준'}</small><strong>{discovery.region?.name || '선택한 지역'}</strong></div>
+          {listMode === 'discover' && <select className="travel-region-category" aria-label="추천 카테고리 필터" value={discovery.regionCategory}
             onChange={(event) => discovery.changeRegionCategory(event.target.value as typeof discovery.regionCategory)}>
             <option value="all">카테고리 전체</option>
             {TRAVEL_PLACE_CATEGORIES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-          </select>
-          <button type="button" className="travel-icon" title="지역 선택 해제" aria-label="지역 선택 해제" onClick={discovery.reset}><X size={16} /></button>
+          </select>}
+          <button type="button" className="travel-icon" title="지역 선택 해제" aria-label="지역 선택 해제" onClick={() => { discovery.reset(); setPlacePage(1); }}><X size={16} /></button>
         </div>
-      ) : (
+      )}
+      {(listMode === 'saved' || !discovery.click) && (
       <form className="travel-search" onSubmit={(event) => { event.preventDefault(); void (listMode === 'saved' ? handleLookup() : discovery.search(discoveryQuery)); }}>
         <Search size={16} aria-hidden="true" />
         {listMode === 'discover' && <select aria-label="장소 검색 출처" value={discovery.provider} onChange={(e) => discovery.changeProvider(e.target.value as DiscoveryProvider)}>
@@ -1535,7 +1569,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
       {user?.id && (
         <RegionMemoControl key={user.id} accountSub={user.id}
-          region={placesOpen && listMode === 'discover' ? regionMemoTarget(discovery.region) : null} />
+          triggerContainer={placesOpen ? null : mapActions}
+          region={regionMemoTarget(discovery.region)} />
       )}
 
       {listMode === 'discover' && discovery.region && (
@@ -1572,8 +1607,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
               {keywordFilter && <button type="button" onClick={() => void clearKeywordFilter()} disabled={isResolving} aria-label="검색 필터 해제"><span>{keywordFilter}</span><X size={13} /></button>}
             </div>
           )}
-          <div className="travel-place-list" aria-label="저장한 장소 목록" aria-busy={isLoading || isResolving}>
-            {pagePlaces.map((place) => {
+          <div className="travel-place-list" aria-label="저장한 장소 목록" aria-busy={isLoading || isResolving || resolvingBoundary}>
+            {resolvingBoundary && <p className="travel-list-state" role="status">행정 경계 확인 중</p>}
+            {discovery.click && discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error}</p>}
+            {!resolvingBoundary && pagePlaces.map((place) => {
               const image = getPlaceImage(place);
               const selected = selectedPlaceId === place.id || selectedPlaceIds.includes(place.id);
               const category = TRAVEL_PLACE_CATEGORIES.find((item) => item.value === place.category)?.label;
@@ -1588,11 +1625,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
                 </button>
               );
             })}
-            {!isLoading && pagePlaces.length === 0 && <p className="travel-list-state">{hasPlaceFilters ? '검색 결과가 없습니다.' : '저장된 장소가 없습니다.'}</p>}
+            {!isLoading && !resolvingBoundary && pagePlaces.length === 0 && <p className="travel-list-state">{discovery.region ? '이 행정구역에 조건에 맞는 저장 장소가 없습니다.' : hasPlaceFilters ? '검색 결과가 없습니다.' : '저장된 장소가 없습니다.'}</p>}
           </div>
           <div className="travel-pagination" aria-label="장소 목록 페이지">
-            <span aria-live="polite">{displayedPlaces.length.toLocaleString()}곳</span>
-            {pageCount > 1 && <div>
+            <span aria-live="polite">{!resolvingBoundary && `${savedRegionPlaces.length.toLocaleString()}곳`}</span>
+            {!resolvingBoundary && pageCount > 1 && <div>
               <button type="button" className="travel-icon" title="이전 페이지" aria-label="이전 페이지" disabled={currentPage <= 1} onClick={() => setPlacePage(currentPage - 1)}><ChevronLeft size={16} /></button>
               <span>{currentPage} / {pageCount}</span>
               <button type="button" className="travel-icon" title="다음 페이지" aria-label="다음 페이지" disabled={currentPage >= pageCount} onClick={() => setPlacePage(currentPage + 1)}><ChevronRight size={16} /></button>
@@ -1760,7 +1797,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             ? (coords, zoom, bounds) => { void discovery.selectRegion({ ...coords, zoom, bounds, followViewport: true }); }
             : undefined}
           regionGeometry={discovery.region?.geometry ?? null}
-          regionPlaces={discovery.regionMapPlaces}
+          regionPlaces={listMode === 'discover' ? discovery.regionMapPlaces : EMPTY_REGION_PLACES}
           onRegionPlacePick={(place) => {
             setPlacesOpen(true);
             discovery.showRegionPlace(place);
@@ -1781,9 +1818,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           onMarkerLongPress={COURSES_ENABLED ? handleMarkerLongPress : handleMarkerClick}
           onMapPick={handleMapPick}
           onPoiPick={listMode === 'discover' && placesOpen && !discovery.click ? openResolvedCreateEditor : undefined}
-          onBoundsChange={handleBoundsChange}
+          readBoundsRef={readBoundsRef}
         />
-        <div className="travel-map-actions">
+        <div className="travel-map-actions" ref={setMapActions}>
           {!placesOpen && <button type="button" className="travel-icon" title="장소 목록 펼치기" aria-label="장소 목록 펼치기" onClick={() => setPlacesOpen(true)}><PanelLeftOpen size={17} /></button>}
           <button type="button" className="travel-icon" title="이 지역 검색" aria-label="이 지역 검색" disabled={isLoading || isResolving} onClick={handleRefreshPlaces}>
             {isLoading ? <LoaderCircle size={17} className="animate-spin" /> : <Scan size={17} />}

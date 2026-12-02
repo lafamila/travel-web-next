@@ -13,6 +13,7 @@ import {
   resolveAdminSelection,
   selectionAdminLevel,
   viewportContains,
+  type RegionSelectionMode,
 } from '@/lib/mapAdminSelection';
 import type { MapBounds } from './TravelMapBoard';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
@@ -75,7 +76,8 @@ export function usePlaceDiscovery() {
   const viewportRequest = useRef<AbortController | null>(null);
   const selectedRegionTarget = useRef<RegionRequestTarget | null>(null);
   const activeRegionSnapshot = useRef<ActiveRegionSnapshot | null>(null);
-  const requestKind = useRef<'search' | 'region' | 'manual-refresh' | null>(null);
+  const requestKind = useRef<'search' | 'region-selection' | 'region' | 'manual-refresh' | null>(null);
+  const regionMode = useRef<RegionSelectionMode>('saved');
   const snapshotRetry = useRef<{ key: string; after: number } | null>(null);
   const regionStart = (regionPage - 1) * REGION_PAGE_SIZE;
   const regionMapPlaces = useMemo(() => {
@@ -111,6 +113,7 @@ export function usePlaceDiscovery() {
 
   function begin() {
     reset();
+    regionMode.current = 'discover';
     const controller = new AbortController();
     request.current = controller;
     requestKind.current = 'search';
@@ -156,12 +159,16 @@ export function usePlaceDiscovery() {
     }
   }
 
-  async function selectRegion(location: RegionClick) {
+  async function selectRegion(
+    location: RegionClick,
+    mode: RegionSelectionMode = 'discover',
+  ) {
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
-    requestKind.current = 'region';
-    viewportRequest.current = location.followViewport ? controller : null;
+    requestKind.current = mode === 'discover' ? 'region' : 'region-selection';
+    regionMode.current = mode;
+    viewportRequest.current = mode === 'discover' && location.followViewport ? controller : null;
     const { signal } = controller;
     setBusy(true);
     setRegionRefreshing(false);
@@ -194,15 +201,22 @@ export function usePlaceDiscovery() {
         setError('이 위치의 행정구역을 찾을 수 없습니다. 지도를 확대하거나 다른 지점을 선택하세요.');
         return;
       }
+      setRegion(area);
+      setRegionPage(1);
+      setRegionSelectedPlaceId(null);
+      if (mode === 'saved') {
+        selectedRegionTarget.current = null;
+        setResults(null);
+        setRegionFetchedAt(null);
+        setRegionSnapshotStale(false);
+        return;
+      }
       const query = buildRegionRecommendationQuery(area, location, !!location.followViewport);
       const regionKey = regionSelectionKey(area);
       snapshotTargetKey = `${regionKey}\n${query.key}`;
       selectedRegionTarget.current = { area, regionKey, location, query };
       const active = activeRegionSnapshot.current;
       const sameTarget = active?.regionKey === regionKey && active.query.key === query.key;
-      setRegion(area);
-      setRegionPage(1);
-      setRegionSelectedPlaceId(null);
       if (sameTarget) {
         setResults(filterRegionPlaces(active.places, area, location));
         setRegionFetchedAt(active.fetchedAt);
@@ -244,7 +258,9 @@ export function usePlaceDiscovery() {
         if (snapshotTargetKey) {
           snapshotRetry.current = { key: snapshotTargetKey, after: Date.now() + FAILED_SNAPSHOT_RETRY_MS };
         }
-        setError(discoveryError(reason, '지역 추천을 불러오지 못했습니다. 다시 시도하세요.'));
+        setError(discoveryError(reason, mode === 'saved'
+          ? '행정 경계를 불러오지 못했습니다. 지도를 다시 선택하세요.'
+          : '지역 추천을 불러오지 못했습니다. 다시 시도하세요.'));
       }
     } finally {
       if (viewportRequest.current === controller) viewportRequest.current = null;
@@ -257,6 +273,7 @@ export function usePlaceDiscovery() {
   }
 
   async function refreshRegion() {
+    if (regionMode.current !== 'discover') return;
     const target = selectedRegionTarget.current;
     if (!target || requestKind.current === 'manual-refresh') return;
     request.current?.abort();
@@ -325,6 +342,15 @@ export function usePlaceDiscovery() {
     }
   }, []);
 
+  async function switchRegionMode(mode: RegionSelectionMode) {
+    regionMode.current = mode;
+    if (!click) {
+      if (mode === 'saved') reset();
+      return;
+    }
+    await selectRegion(click, mode);
+  }
+
   function changeProvider(next: DiscoveryProvider) {
     reset();
     setProvider(next);
@@ -344,7 +370,7 @@ export function usePlaceDiscovery() {
   }
 
   return {
-    provider, changeProvider, search, selectRegion, cancelViewportRefresh, reset, results, busy, error, region, click, nextPage, loadMore,
+    provider, changeProvider, search, selectRegion, switchRegionMode, cancelViewportRefresh, reset, results, busy, error, region, click, nextPage, loadMore,
     regionPlaces, regionMapPlaces, showRegionPlace, regionSelectedPlaceId,
     regionStart, regionPage, setRegionPage, regionCategory, changeRegionCategory,
     regionFetchedAt, regionSnapshotStale, regionRefreshing, regionRefreshFailed,

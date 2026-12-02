@@ -1,4 +1,5 @@
 export type AdminGeometry = GeoJSON.Polygon | GeoJSON.MultiPolygon;
+export type RegionSelectionMode = 'saved' | 'discover';
 
 export interface AdminSelection {
   name: string;

@@ -53,7 +53,7 @@ def test_link_registration(same_area=False):
 
     with sync_playwright() as pw:
         browser = launch_map_browser(pw)
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, reduced_motion="reduce")
         page.route("**/api/**", api)
         page.route("https://tiles.openfreemap.org/styles/*", lambda r: r.fulfill(json={
             "version": 8, "sources": {}, "layers": [{"id": "bg", "type": "background"}]}))

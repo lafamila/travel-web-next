@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref } from 'react';
 import maplibregl, {
   GeolocateControl,
   Marker,
@@ -14,7 +14,7 @@ import maplibregl, {
 import type { TravelDiscoveredPlace, TravelPlaceInterface } from '@/lib/types';
 import { createAirportOverlay } from '@/lib/mapAirports';
 import { localizeAreaLabels, setKoreanAreaLabels } from '@/lib/mapAreaLabels';
-import { selectionAdminLevel } from '@/lib/mapAdminSelection';
+import { selectionAdminLevel, type RegionSelectionMode } from '@/lib/mapAdminSelection';
 import {
   buildMarkerOffsets,
   createPlaceMarkerElement,
@@ -41,6 +41,13 @@ type RegionViewportCallback = (
   bounds: MapBounds,
 ) => void;
 
+type RegionPickCallback = (
+  coords: FloatingPanelAnchor,
+  zoom: number,
+  bounds: MapBounds,
+  mode: RegionSelectionMode,
+) => void;
+
 interface RegionViewport {
   coords: FloatingPanelAnchor;
   zoom: number;
@@ -61,7 +68,7 @@ interface TravelMapBoardProps {
   onPoiPick?: (place: FloatingPanelAnchor & { name: string; primaryType?: string }) => void;
   picking: boolean;
   regionPicking: boolean;
-  onRegionPick: RegionViewportCallback;
+  onRegionPick: RegionPickCallback;
   onRegionViewportChange?: RegionViewportCallback;
   regionGeometry: GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
   regionPlaces: TravelDiscoveredPlace[];
@@ -72,7 +79,7 @@ interface TravelMapBoardProps {
   markerMode: PlaceMarkerMode;
   alternative: boolean;
   focusZoom?: number;
-  onBoundsChange?: (bounds: MapBounds) => void;
+  readBoundsRef: Ref<() => MapBounds | undefined>;
 }
 
 const MAP_STYLES = {
@@ -199,11 +206,12 @@ export function TravelMapBoard({
   markerMode,
   alternative,
   focusZoom,
-  onBoundsChange,
+  readBoundsRef,
 }: TravelMapBoardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const initialCenterRef = useRef(center);
   const mapRef = useRef<MapLibreMap | null>(null);
+  useImperativeHandle(readBoundsRef, () => () => mapRef.current ? regionViewport(mapRef.current).bounds : undefined, []);
   const airportOverlayRef = useRef<ReturnType<typeof createAirportOverlay> | null>(null);
   const regionOverlayRef = useRef<ReturnType<typeof createMapRegionOverlay> | null>(null);
   const onAirportErrorRef = useRef(onAirportError);
@@ -222,7 +230,6 @@ export function TravelMapBoard({
   const discoveryEnabledRef = useRef(discoveryEnabled);
   const onMarkerClickRef = useRef(onMarkerClick);
   const onMarkerLongPressRef = useRef(onMarkerLongPress);
-  const onBoundsChangeRef = useRef(onBoundsChange);
   const pickingRef = useRef(picking);
   const regionPickingRef = useRef(regionPicking);
   const regionPickConsumedRef = useRef(false);
@@ -288,7 +295,7 @@ export function TravelMapBoard({
     if (!map) return true;
     const viewport = regionViewport(map);
     resetRegionViewportTracking(map);
-    onRegionPickRef.current(coords, viewport.zoom, viewport.bounds);
+    onRegionPickRef.current(coords, viewport.zoom, viewport.bounds, 'discover');
     return true;
   });
 
@@ -299,8 +306,7 @@ export function TravelMapBoard({
     onRegionPlacePickRef.current = onRegionPlacePick;
     onMarkerClickRef.current = onMarkerClick;
     onMarkerLongPressRef.current = onMarkerLongPress;
-    onBoundsChangeRef.current = onBoundsChange;
-  }, [onMapPick, onPoiPick, onRegionPick, onRegionPlacePick, onMarkerClick, onMarkerLongPress, onBoundsChange]);
+  }, [onMapPick, onPoiPick, onRegionPick, onRegionPlacePick, onMarkerClick, onMarkerLongPress]);
 
   useEffect(() => {
     const wasActive = regionViewportChangeActiveRef.current;
@@ -433,6 +439,7 @@ export function TravelMapBoard({
         { latitude: point.lat, longitude: point.lng },
         viewport.zoom,
         viewport.bounds,
+        'discover',
       );
     };
     const handleCanvasContextMenu = (event: MouseEvent) => {
@@ -446,9 +453,6 @@ export function TravelMapBoard({
     canvas.addEventListener('contextmenu', handleCanvasContextMenu);
     map.on('load', () => {
       setMapReady(true);
-      // Emit initial bounds
-      const viewport = regionViewport(map);
-      onBoundsChangeRef.current?.(viewport.bounds);
       resetRegionViewportTracking(map);
       if (!geolocationTriggeredRef.current) {
         geolocationTriggeredRef.current = true;
@@ -476,18 +480,29 @@ export function TravelMapBoard({
         const poiLayers = map.getStyle()?.layers.filter((layer) =>
           layer.type === 'symbol' && ['poi', 'pois'].includes(layer['source-layer'] ?? ''),
         ).map((layer) => layer.id) ?? [];
-        if (!poiLayers.length) return;
-        const poi = map.queryRenderedFeatures(event.point, { layers: poiLayers }).find((feature) =>
-          feature.geometry.type === 'Point' && typeof feature.properties.name === 'string',
-        );
-        if (poi?.geometry.type !== 'Point') return;
-        const [longitude, latitude] = poi.geometry.coordinates;
-        resetRegionViewportTracking(map);
-        onPoiPickRef.current({
-          longitude, latitude, name: poi.properties.name,
-          primaryType: poi.properties.subclass || poi.properties.kind || poi.properties.class,
-        });
+        const poi = poiLayers.length > 0
+          ? map.queryRenderedFeatures(event.point, { layers: poiLayers }).find((feature) =>
+            feature.geometry.type === 'Point' && typeof feature.properties.name === 'string',
+          )
+          : undefined;
+        if (poi?.geometry.type === 'Point') {
+          const [longitude, latitude] = poi.geometry.coordinates;
+          resetRegionViewportTracking(map);
+          onPoiPickRef.current({
+            longitude, latitude, name: poi.properties.name,
+            primaryType: poi.properties.subclass || poi.properties.kind || poi.properties.class,
+          });
+          return;
+        }
       }
+      const viewport = regionViewport(map);
+      resetRegionViewportTracking(map);
+      onRegionPickRef.current(
+        { latitude: point.lat, longitude: point.lng },
+        viewport.zoom,
+        viewport.bounds,
+        'saved',
+      );
     });
     map.on('dragstart', () => {
       window.clearTimeout(dragResetTimer);
@@ -500,8 +515,6 @@ export function TravelMapBoard({
     });
     map.on('movestart', clearQueuedRegionViewportChange);
     map.on('moveend', (event) => {
-      const viewport = regionViewport(map);
-      onBoundsChangeRef.current?.(viewport.bounds);
       if (!event.originalEvent) {
         resetRegionViewportTracking(map);
         return;
