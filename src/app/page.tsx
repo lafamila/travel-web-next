@@ -5,13 +5,12 @@ import { useRouter } from "next/navigation";
 import { LoaderCircle } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { AccessRequest } from "./_components/AccessRequest";
-import { AppHeader } from "./_components/AppHeader";
 import { FriendsPanel } from "./_components/FriendsPanel";
 import { TravelPlanner } from "./_components/TravelPlanner";
 import type { TravelAccountInterface } from "@/lib/types";
 
 export default function Home() {
-  const { user, isAuthenticated, isLoading } = useAuth();
+  const { user, isAuthenticated, isLoading, logout } = useAuth();
   const router = useRouter();
   const [friendsOpen, setFriendsOpen] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
@@ -23,12 +22,13 @@ export default function Home() {
   if (user.permission === "visitor") return <AccessRequest />;
 
   return (
-    <div className="travel-home">
-      <AppHeader active="map" user={user} onFriendsClick={() => setFriendsOpen(true)} />
+    <main className="grid h-dvh min-h-0 grid-rows-[minmax(0,1fr)] overflow-hidden">
       <TravelPlanner
         key={`${dataVersion}:${placeOwnerFilter?.accountId ?? "all"}`}
         ownerFilter={placeOwnerFilter}
         onClearOwnerFilter={() => setPlaceOwnerFilter(null)}
+        onFriendsClick={() => setFriendsOpen(true)}
+        onLogout={logout}
       />
       <FriendsPanel
         open={friendsOpen}
@@ -39,6 +39,6 @@ export default function Home() {
           setFriendsOpen(false);
         }}
       />
-    </div>
+    </main>
   );
 }

@@ -12,6 +12,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from playwright.sync_api import Page, Route, expect, sync_playwright
 from map_qa_browser import launch_map_browser
+from map_qa_intents import enter_region_search
 
 
 ORIGIN = "http://localhost:3043"
@@ -189,10 +190,9 @@ def jump_map(page: Page, longitude: float, latitude: float) -> None:
 
 def select_region(page: Page, longitude: float, latitude: float) -> None:
     jump_map(page, longitude, latitude)
-    page.get_by_role("button", name="지도에서 추천 지역 선택").click()
-    page.locator(".maplibregl-canvas").press("Enter")
-    expect(page.get_by_label("지역 추천 목록")).to_be_visible(timeout=20_000)
-    expect(page.locator(".travel-region-heading strong")).not_to_be_empty()
+    enter_region_search(page)
+    expect(page.locator(".map-region-name")).to_be_visible(timeout=20_000)
+    expect(page.locator(".map-region-name")).not_to_be_empty()
     control = page.get_by_role("button", name=re.compile(r".+ Todo 메모 열기"))
     expect(control).to_be_visible()
     expect(control).to_be_enabled()

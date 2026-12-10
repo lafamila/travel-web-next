@@ -4,7 +4,6 @@ import { useCallback, useEffect, useImperativeHandle, useRef, useState, type Ref
 import maplibregl, {
   GeolocateControl,
   Marker,
-  NavigationControl,
   type LngLatLike,
   type ExpressionSpecification,
   type FilterSpecification,
@@ -14,6 +13,8 @@ import maplibregl, {
 import type { TravelDiscoveredPlace, TravelPlaceInterface } from '@/lib/types';
 import { createAirportOverlay } from '@/lib/mapAirports';
 import { localizeAreaLabels, setKoreanAreaLabels } from '@/lib/mapAreaLabels';
+import { applyNightPalette } from '@/lib/mapNightPalette';
+import { isCompactMap, MAP_MAX_ZOOM } from '@/lib/mapViewport';
 import { selectionAdminLevel, type RegionSelectionMode } from '@/lib/mapAdminSelection';
 import {
   buildMarkerOffsets,
@@ -21,6 +22,8 @@ import {
   type PlaceMarkerMode,
 } from '@/lib/mapPlaceMarker';
 import { createMapRegionOverlay } from '@/lib/mapRegionOverlay';
+import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
+import './map-place-markers.css';
 import './region-markers.css';
 
 interface FloatingPanelAnchor {
@@ -56,6 +59,13 @@ interface RegionViewport {
 
 export type { PlaceMarkerMode } from '@/lib/mapPlaceMarker';
 
+export interface MapNavigation {
+  zoomForMobileSearch: () => void;
+  zoom: (direction: 1 | -1) => void;
+  locate: () => void;
+  north: () => void;
+}
+
 interface TravelMapBoardProps {
   places: TravelPlaceInterface[];
   center: FloatingPanelAnchor;
@@ -80,10 +90,11 @@ interface TravelMapBoardProps {
   alternative: boolean;
   focusZoom?: number;
   readBoundsRef: Ref<() => MapBounds | undefined>;
+  navigationRef: Ref<MapNavigation>;
 }
 
 const MAP_STYLES = {
-  standard: 'https://tiles.openfreemap.org/styles/positron',
+  standard: 'https://tiles.openfreemap.org/styles/dark',
   alternative: 'https://tiles.versatiles.org/assets/styles/colorful/style.json',
 };
 const ADMIN_SOURCE = 'travel-administrative';
@@ -178,7 +189,7 @@ function showDiscoveryPlaces(map: MapLibreMap, enabled: boolean) {
         'text-size': 11,
         'text-max-width': 9,
       },
-      paint: { 'text-color': '#275e53', 'text-halo-color': '#ffffff', 'text-halo-width': 1.25 },
+      paint: { 'text-color': '#b1c7bd', 'text-halo-color': '#202932', 'text-halo-width': 1.25 },
     });
   }
   if (map.getLayer(DISCOVERY_POIS)) map.setLayoutProperty(DISCOVERY_POIS, 'visibility', enabled ? 'visible' : 'none');
@@ -208,11 +219,22 @@ export function TravelMapBoard({
   alternative,
   focusZoom,
   readBoundsRef,
+  navigationRef,
 }: TravelMapBoardProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const initialCenterRef = useRef(center);
   const mapRef = useRef<MapLibreMap | null>(null);
+  const locationRef = useRef<GeolocateControl | null>(null);
   useImperativeHandle(readBoundsRef, () => () => mapRef.current ? regionViewport(mapRef.current).bounds : undefined, []);
+  useImperativeHandle(navigationRef, () => ({
+    zoomForMobileSearch() {
+      const map = mapRef.current;
+      if (map && isCompactMap()) map.zoomTo(map.getMaxZoom(), { duration: 180 });
+    },
+    zoom(direction) { if (direction === 1) mapRef.current?.zoomIn(); else mapRef.current?.zoomOut(); },
+    locate() { locationRef.current?.trigger(); },
+    north() { mapRef.current?.resetNorth(); },
+  }), []);
   const airportOverlayRef = useRef<ReturnType<typeof createAirportOverlay> | null>(null);
   const regionOverlayRef = useRef<ReturnType<typeof createMapRegionOverlay> | null>(null);
   const onAirportErrorRef = useRef(onAirportError);
@@ -431,22 +453,23 @@ export function TravelMapBoard({
         initialCenterRef.current.longitude,
         initialCenterRef.current.latitude,
       ],
-      zoom: 13,
+      zoom: isCompactMap() ? MAP_MAX_ZOOM : 13,
+      maxZoom: MAP_MAX_ZOOM,
       pitch: 0,
       // MapLibre still clamps to the WebGL drawing buffer limit on smaller GPUs.
       maxCanvasSize: [8192, 8192],
       renderWorldCopies: true,
       attributionControl: { compact: true },
     });
-    map.addControl(new NavigationControl(), 'bottom-right');
     const geolocateControl = new GeolocateControl({
       positionOptions: { enableHighAccuracy: true },
-      fitBoundsOptions: { maxZoom: 16 },
+      fitBoundsOptions: isCompactMap() ? { zoom: MAP_MAX_ZOOM, maxZoom: MAP_MAX_ZOOM } : { maxZoom: 16 },
       trackUserLocation: true,
       showAccuracyCircle: true,
       showUserLocation: true,
     });
     map.addControl(geolocateControl, 'bottom-right');
+    locationRef.current = geolocateControl;
     mapRef.current = map;
     const canvas = map.getCanvas();
     const airportOverlay = createAirportOverlay(map, () => onAirportErrorRef.current());
@@ -475,6 +498,7 @@ export function TravelMapBoard({
     resizeObserver.observe(containerRef.current);
 
     map.on('style.load', () => {
+      if (!styleRef.current) applyNightPalette(map);
       localizeAreaLabels(map);
       showBoundaries(map, boundariesRef.current);
       setKoreanAreaLabels(map, boundariesRef.current);
@@ -621,6 +645,7 @@ export function TravelMapBoard({
       airportOverlay.dispose();
       airportOverlayRef.current = null;
       map.remove();
+      locationRef.current = null;
       mapRef.current = null;
     };
   }, [
@@ -647,14 +672,16 @@ export function TravelMapBoard({
   }, [mapReady, regionPicking]);
 
   useEffect(() => {
-    if (!mapRef.current) {
-      return;
-    }
-    resetRegionViewportTracking(mapRef.current);
-    mapRef.current.easeTo({
+    const map = mapRef.current;
+    if (!map) return;
+    resetRegionViewportTracking(map);
+    const drawer = map.getContainer().closest('.travel-workspace')?.querySelector('.travel-editor');
+    const drawerWidth = isCompactMap() ? 0 : drawer?.getBoundingClientRect().width ?? 0;
+    map.easeTo({
       center: [center.longitude, center.latitude] as LngLatLike,
+      offset: [-drawerWidth / 2, 0],
       duration: 700,
-      zoom: focusZoom === undefined ? undefined : Math.max(mapRef.current.getZoom(), focusZoom),
+      zoom: focusZoom === undefined ? undefined : isCompactMap() ? map.getMaxZoom() : Math.max(map.getZoom(), focusZoom),
     });
   }, [center.latitude, center.longitude, focusZoom, resetRegionViewportTracking]);
 
@@ -676,12 +703,17 @@ export function TravelMapBoard({
     places.forEach((place) => {
       const existingMarker = markersRef.current.get(place.id);
       const offset = markerOffsets.get(place.id) ?? [0, 0];
+      const category = TRAVEL_PLACE_CATEGORIES.find((item) => item.value === place.category)?.label;
+      const visit = place.reviewCount > 0 ? `후기 ${place.reviewCount.toLocaleString()}개` : '미방문';
       const element = createPlaceMarkerElement({
         name: place.name,
         category: place.category,
         mode: markerMode,
         offset,
         imageUrl: place.coverImageUrl || place.photoUrls[0] || null,
+        context: category,
+        detail: [place.address, visit].filter(Boolean).join(' · '),
+        bookmarked: place.expectation === 'confident',
         active: selectedPlaceId === place.id,
         multi: selectedPlaceIds.includes(place.id),
       });

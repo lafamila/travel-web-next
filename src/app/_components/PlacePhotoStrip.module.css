@@ -1,23 +1,45 @@
-.strip {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 8px;
-  min-width: 0;
-}
-
-.tile,
-.addTile {
+.gallery {
   position: relative;
-  aspect-ratio: 1;
+  isolation: isolate;
   min-width: 0;
   overflow: hidden;
-  border-radius: 6px;
+  background: #0d0e0f;
+  color: #f3f3f3;
 }
 
-.tile {
-  border: 1px solid #43545e;
-  background: #111a21;
+.viewport {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  gap: 6px;
+  width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-inline: contain;
+  padding: 0 5% 0 0;
+  scroll-padding-inline: 0;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
 }
+
+.viewport::-webkit-scrollbar { display: none; }
+
+.slide {
+  position: relative;
+  display: grid;
+  flex: 0 0 95%;
+  aspect-ratio: 4 / 3;
+  min-width: 0;
+  overflow: hidden;
+  place-items: center;
+  scroll-snap-align: center;
+  border: 1px solid rgb(255 255 255 / 10%);
+  border-radius: 2px;
+  background: #202124;
+}
+
+.slide:first-child { scroll-snap-align: start; }
+.viewport:has(> :only-child) { padding-inline: 0; }
+.slide:only-child { flex-basis: 100%; }
 
 .previewButton {
   position: absolute;
@@ -26,96 +48,166 @@
   width: 100%;
   height: 100%;
   border: 0;
-  background: transparent;
   padding: 0;
+  background: transparent;
 }
 
-.previewButton img {
+.previewButton img,
+.placeholder > img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
 }
 
-.previewButton:hover img {
-  filter: brightness(1.08);
-}
+.previewButton:hover img { filter: brightness(1.06); }
 
 .previewButton:focus-visible,
 .removeButton:focus-visible,
-.addTile:focus-visible {
-  outline: 2px solid #8ae8d0;
-  outline-offset: -2px;
-}
-
-.number {
-  position: absolute;
-  z-index: 2;
-  bottom: 5px;
-  left: 5px;
-  display: grid;
-  width: 20px;
-  height: 20px;
-  place-items: center;
-  border: 1px solid rgb(255 255 255 / 28%);
-  border-radius: 50%;
-  background: rgb(11 20 26 / 86%);
-  color: #f4fbfa;
-  font-size: 10px;
-  font-weight: 700;
-  line-height: 1;
-  pointer-events: none;
+.addButton:focus-visible,
+.arrow:focus-visible,
+.dots button:focus-visible {
+  outline: 2px solid #f3f3f3;
+  outline-offset: -3px;
 }
 
 .removeButton {
   position: absolute;
   z-index: 3;
-  top: 0;
-  right: 0;
+  bottom: 8px;
+  right: 8px;
   display: grid;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   place-items: center;
-  border: 0;
-  background: transparent;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  background: rgb(12 13 14 / 84%);
   color: #fff;
-  padding: 0;
+  backdrop-filter: blur(8px);
 }
 
-.removeButton::before {
+.removeButton:hover:enabled {
+  border-color: #ffaaa8;
+  background: #612d31;
+}
+
+.placeholder { color: #c7c7c7; }
+
+.placeholder::after {
   position: absolute;
-  width: 23px;
-  height: 23px;
-  border: 1px solid rgb(255 255 255 / 24%);
-  border-radius: 50%;
-  background: rgb(17 26 33 / 88%);
+  inset: 0;
+  background: rgb(10 10 11 / 30%);
   content: '';
 }
 
-.removeButton:hover::before {
-  border-color: #fca5a5;
-  background: #6b3037;
+.placeholder span {
+  position: absolute;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  border-radius: 8px;
+  background: rgb(22 23 25 / 76%);
+  font-size: 12px;
 }
 
-.removeButton svg {
-  position: relative;
-}
-
-.addTile {
+.arrow {
+  position: absolute;
+  z-index: 10;
+  top: 50%;
   display: grid;
-  min-height: 70px;
+  width: 38px;
+  height: 38px;
+  translate: 0 -50%;
   place-items: center;
-  border: 1px dashed #5c727c;
-  background: #162129;
-  color: #9eb0b7;
-  padding: 8px;
+  border: 1px solid rgb(255 255 255 / 18%);
+  border-radius: 50%;
+  background: #fafaf8;
+  color: #18191a;
+  box-shadow: 0 1px 7px #0004;
+  opacity: 0;
+  pointer-events: auto;
+  transition: opacity 140ms ease, background 140ms ease;
+  backdrop-filter: blur(8px);
 }
 
-.addTile:hover,
-.addTile.dragging {
-  border-color: #64d9bc;
-  background: #18352f;
-  color: #bff9e9;
+.previous { left: 10px; }
+.next { right: 10px; }
+
+.gallery:hover .arrow:not(:disabled),
+.gallery:focus-within .arrow:not(:disabled) {
+  opacity: 1;
+}
+
+.arrow:hover:not(:disabled) { background: #f3f3f3; color: #161719; }
+.arrow:disabled { visibility: hidden; }
+
+.addButton,
+.gallery .addButton:not(:disabled) {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.dots {
+  position: absolute;
+  z-index: 4;
+  left: 50%;
+  bottom: 10px;
+  display: flex;
+  max-width: calc(100% - 72px);
+  translate: -50% 0;
+  align-items: center;
+  gap: 6px;
+  overflow: hidden;
+  padding: 6px 9px;
+  border-radius: 999px;
+  background: rgb(22 23 25 / 72%);
+  backdrop-filter: blur(8px);
+}
+
+.dots button {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border: 0;
+  border-radius: 999px;
+  background: rgb(243 243 243 / 48%);
+  padding: 0;
+  transition: width 140ms ease, background 140ms ease;
+}
+
+.dots .activeDot {
+  width: 20px;
+  background: #f3f3f3;
+}
+
+.dots output {
+  flex: 0 0 auto;
+  margin-left: 3px;
+  color: #f3f3f3;
+  font-size: 10px;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.dropOverlay {
+  position: absolute;
+  z-index: 6;
+  inset: 8px;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 8px;
+  border: 2px dashed #f3f3f3;
+  border-radius: 10px;
+  background: rgb(22 23 25 / 88%);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 650;
+  pointer-events: none;
 }
 
 .fileInput {
@@ -127,12 +219,14 @@
   white-space: nowrap;
 }
 
-@media (max-width: 390px) {
-  .strip {
-    gap: 6px;
+@media (hover: none) {
+  .gallery .arrow:not(:disabled) {
+    opacity: 1;
+    pointer-events: auto;
   }
+}
 
-  .addTile {
-    min-height: 64px;
-  }
+@media (prefers-reduced-motion: reduce) {
+  .viewport { scroll-behavior: auto; }
+  .arrow, .dots button { transition: none; }
 }

@@ -14,6 +14,9 @@ interface PlaceMarkerOptions {
   name: string;
   category: TravelPlaceCategory;
   imageUrl?: string | null;
+  context?: string | null;
+  detail?: string | null;
+  bookmarked?: boolean;
   mode?: PlaceMarkerMode;
   offset?: MarkerOffset;
   active?: boolean;
@@ -24,6 +27,7 @@ interface PlaceMarkerOptions {
 }
 
 const MARKER_SIZE = 32;
+const PLACEHOLDER_IMAGE = '/place-placeholder.svg';
 
 const PRIMARY_TYPE_TO_CATEGORY: Record<string, TravelPlaceCategory> = {
   coffee: 'coffee', culture: 'culture', nature: 'nature', shopping: 'shopping', stay: 'stay', other: 'other',
@@ -119,23 +123,167 @@ function buildCategoryPin(category: TravelPlaceCategory, [offsetX, offsetY]: Mar
   return pin;
 }
 
+function buildCategoryGlyph(category: TravelPlaceCategory) {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const glyph = document.createElementNS(namespace, 'svg');
+  glyph.setAttribute('class', 'travel-marker__fallback-glyph');
+  glyph.setAttribute('viewBox', '0 0 24 24');
+  glyph.setAttribute('aria-hidden', 'true');
+  const icon = document.createElementNS(namespace, 'use');
+  icon.setAttribute('href', `/maps/place-category-icons.svg#${category}`);
+  icon.setAttribute('x', '3');
+  icon.setAttribute('y', '3');
+  icon.setAttribute('width', '18');
+  icon.setAttribute('height', '18');
+  glyph.append(icon);
+  return glyph;
+}
+
+function buildMarkerImage(
+  category: TravelPlaceCategory,
+  imageUrl: string | null | undefined,
+  className: string,
+  deferred = false,
+) {
+  const media = document.createElement('span');
+  media.className = className;
+  const image = document.createElement('img');
+  image.alt = '';
+  image.decoding = 'async';
+  image.referrerPolicy = 'no-referrer';
+  image.addEventListener('error', () => {
+    if (image.src.endsWith(PLACEHOLDER_IMAGE)) {
+      media.classList.add('travel-marker__media--fallback');
+      media.replaceChildren(buildCategoryGlyph(category));
+      return;
+    }
+    image.src = PLACEHOLDER_IMAGE;
+  });
+  const source = imageUrl || PLACEHOLDER_IMAGE;
+  if (deferred) {
+    image.dataset.src = source;
+  } else {
+    image.src = source;
+  }
+  media.append(image);
+  return media;
+}
+
+function buildMarkerContext(options: PlaceMarkerOptions, includePreview: boolean) {
+  const context = document.createElement('span');
+  context.className = 'travel-marker__context';
+  context.setAttribute('aria-hidden', 'true');
+  if (includePreview) {
+    context.append(buildMarkerImage(
+      options.category,
+      options.imageUrl,
+      'travel-marker__context-preview',
+      true,
+    ));
+  }
+
+  const copy = document.createElement('span');
+  copy.className = 'travel-marker__context-copy';
+  const label = document.createElement('span');
+  label.className = 'travel-marker__label';
+  label.textContent = options.name;
+  copy.append(label);
+  if (options.context) {
+    const metadata = document.createElement('span');
+    metadata.className = 'travel-marker__metadata';
+    metadata.textContent = options.context;
+    if (options.bookmarked) {
+      const bookmark = document.createElement('span');
+      bookmark.className = 'travel-marker__bookmark';
+      bookmark.setAttribute('aria-hidden', 'true');
+      metadata.append(bookmark);
+    }
+    copy.append(metadata);
+  }
+  if (options.detail) {
+    const detail = document.createElement('span');
+    detail.className = 'travel-marker__detail';
+    detail.textContent = options.detail;
+    copy.append(detail);
+  }
+  context.append(copy);
+  return context;
+}
+
+function placeMarkerContext(root: HTMLElement, card: HTMLElement) {
+  if (card.classList.contains('travel-marker--draft')) return;
+  const map = root.closest('.travel-map');
+  const context = card.querySelector<HTMLElement>('.travel-marker__context');
+  if (!map || !context) return;
+
+  const mapBounds = map.getBoundingClientRect();
+  const markerBounds = root.getBoundingClientRect();
+  const gutter = 8;
+  let usableRight = mapBounds.right;
+  const drawer = map.closest('.travel-workspace')?.querySelector<HTMLElement>('.travel-editor');
+  if (drawer && window.matchMedia('(min-width: 701px)').matches) {
+    const drawerBounds = drawer.getBoundingClientRect();
+    const drawerStyle = window.getComputedStyle(drawer);
+    const overlapsMap = drawerStyle.display !== 'none'
+      && drawerStyle.visibility !== 'hidden'
+      && drawerBounds.width > 0
+      && drawerBounds.left > mapBounds.left
+      && drawerBounds.left < mapBounds.right
+      && drawerBounds.top < mapBounds.bottom
+      && drawerBounds.bottom > mapBounds.top;
+    if (overlapsMap) usableRight = drawerBounds.left;
+  }
+  card.classList.remove('travel-marker--align-left');
+  card.classList.remove('travel-marker--align-bottom');
+  card.style.removeProperty('--travel-marker-context-shift-x');
+  card.style.setProperty(
+    '--travel-marker-context-max-width',
+    `${Math.max(120, Math.floor(usableRight - mapBounds.left - gutter * 2))}px`,
+  );
+
+  if (card.classList.contains('travel-marker--thumbnail')) {
+    const spaceLeft = markerBounds.left - mapBounds.left;
+    const spaceRight = usableRight - markerBounds.right;
+    if (spaceRight < context.offsetWidth - gutter && spaceLeft > spaceRight) {
+      card.classList.add('travel-marker--align-left');
+    }
+    return;
+  }
+
+  const naturalLeft = markerBounds.left + markerBounds.width / 2 - context.offsetWidth / 2;
+  const minLeft = mapBounds.left + gutter;
+  const maxLeft = usableRight - gutter - context.offsetWidth;
+  const shift = Math.min(Math.max(naturalLeft, minLeft), maxLeft) - naturalLeft;
+  card.style.setProperty('--travel-marker-context-shift-x', `${Math.round(shift)}px`);
+  const spaceAbove = markerBounds.top - mapBounds.top;
+  const spaceBelow = mapBounds.bottom - markerBounds.bottom;
+  if (spaceAbove < context.offsetHeight + 10 && spaceBelow > spaceAbove) {
+    card.classList.add('travel-marker--align-bottom');
+  }
+}
+
 export function createPlaceMarkerElement(options: PlaceMarkerOptions & { draft: true }): HTMLDivElement;
 export function createPlaceMarkerElement(options: PlaceMarkerOptions & { draft?: false }): HTMLButtonElement;
 export function createPlaceMarkerElement(options: PlaceMarkerOptions): HTMLButtonElement | HTMLDivElement {
-  const thumbnail = options.mode !== 'category' && options.imageUrl;
-  const showCategory = !options.draft && !thumbnail;
+  const showCategory = !options.draft && options.mode === 'category';
+  const showThumbnail = !options.draft && !showCategory;
   const root = document.createElement(options.draft ? 'div' : 'button');
   root.className = ['travel-marker-shell', options.rootClassName].filter(Boolean).join(' ');
   root.setAttribute('aria-label', options.rank ? `${options.rank}. ${options.name}` : options.name);
   if (root instanceof HTMLButtonElement) {
     root.type = 'button';
     root.setAttribute('aria-pressed', String(Boolean(options.active || options.multi)));
+    const description = [options.context, options.bookmarked ? '북마크됨' : null, options.detail]
+      .filter(Boolean)
+      .join('. ');
+    if (description) root.setAttribute('aria-description', description);
   }
 
   const card = document.createElement('span');
   card.className = [
     'travel-marker',
     `travel-marker--${options.category}`,
+    showThumbnail ? 'travel-marker--thumbnail' : '',
     showCategory ? 'travel-marker--category' : '',
     options.active ? 'travel-marker--active' : '',
     options.multi ? 'travel-marker--multi' : '',
@@ -146,21 +294,9 @@ export function createPlaceMarkerElement(options: PlaceMarkerOptions): HTMLButto
   if (showCategory) {
     card.append(categoryPin());
   } else {
-    const image = document.createElement('span');
-    image.className = `travel-marker__image${thumbnail ? ' travel-marker__image--thumbnail' : ''}`;
-    if (thumbnail) {
-      const img = document.createElement('img');
-      img.alt = '';
-      img.decoding = 'async';
-      img.referrerPolicy = 'no-referrer';
-      img.addEventListener('error', () => {
-        card.classList.add('travel-marker--category');
-        image.replaceWith(categoryPin());
-      }, { once: true });
-      img.src = thumbnail;
-      image.append(img);
-    }
-    card.append(image);
+    card.append(showThumbnail
+      ? buildMarkerImage(options.category, options.imageUrl, 'travel-marker__image travel-marker__image--thumbnail')
+      : document.createElement('span'));
   }
 
   if (options.rank) {
@@ -171,10 +307,25 @@ export function createPlaceMarkerElement(options: PlaceMarkerOptions): HTMLButto
     card.append(rank);
   }
 
-  const label = document.createElement('span');
-  label.className = 'travel-marker__label';
-  label.textContent = options.name;
-  card.append(label);
+  if (options.draft) {
+    const label = document.createElement('span');
+    label.className = 'travel-marker__label';
+    label.textContent = options.name;
+    card.append(label);
+  } else {
+    card.append(buildMarkerContext(options, showCategory));
+    const updateContextPlacement = () => {
+      card.querySelectorAll<HTMLImageElement>('img[data-src]').forEach((image) => {
+        const source = image.dataset.src;
+        if (!source) return;
+        delete image.dataset.src;
+        image.src = source;
+      });
+      window.requestAnimationFrame(() => placeMarkerContext(root, card));
+    };
+    root.addEventListener('pointerenter', updateContextPlacement);
+    root.addEventListener('focus', updateContextPlacement);
+  }
   root.append(card);
   return root;
 }

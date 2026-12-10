@@ -47,7 +47,6 @@ const LinkedMemoView = dynamic(
 interface RegionMemoControlProps {
   region: { key: string; name: string } | null;
   accountSub: string;
-  triggerContainer?: HTMLElement | null;
 }
 
 interface PinnedRegion {
@@ -68,26 +67,18 @@ function confirmDraftDiscard(message: string) {
   return globalThis.confirm?.(message) ?? false;
 }
 
-export function RegionMemoControl({ region, accountSub, triggerContainer }: RegionMemoControlProps) {
+export function RegionMemoControl({ region, accountSub }: RegionMemoControlProps) {
   const [pinnedRegion, setPinnedRegion] = useState<PinnedRegion | null>(null);
   const closeModal = useCallback(() => setPinnedRegion(null), []);
 
-  const trigger = region ? (
-    <button
-      type="button"
-      className={styles.control}
-      aria-label={`${region.name} Todo 메모 열기`}
-      title={`${region.name} Todo 메모`}
-      onClick={() => setPinnedRegion({ key: region.key, name: region.name })}
-    >
-      <NotebookPen size={16} aria-hidden="true" />
-      <span>Todo 메모</span>
-    </button>
-  ) : null;
-
   return (
     <>
-      {triggerContainer ? createPortal(trigger, triggerContainer) : trigger}
+      <button type="button" className="map-tool" disabled={!region}
+        aria-label={region ? `${region.name} Todo 메모 열기` : '지역 메모'}
+        title={region ? `${region.name} Todo 메모` : '지역 선택 후 메모 열기'}
+        onClick={() => region && setPinnedRegion({ key: region.key, name: region.name })}>
+        <NotebookPen size={19} aria-hidden="true" />
+      </button>
       {pinnedRegion ? (
         <RegionMemoModal
           accountSub={accountSub}

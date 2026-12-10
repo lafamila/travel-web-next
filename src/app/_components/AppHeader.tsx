@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Compass, Images, LogOut, Map, Users } from "lucide-react";
+import { Compass, LogOut, Map, Users } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import type { TravelUserInterface } from "@/lib/types";
 
@@ -21,9 +21,6 @@ export function AppHeader({ active, user, onFriendsClick }: AppHeaderProps) {
       <nav className="travel-app-nav" aria-label="주요 화면">
         <Link href="/" aria-current={active === "map" ? "page" : undefined} className={active === "map" ? "is-active" : ""}>
           <Map size={15} /> <span>지도</span>
-        </Link>
-        <Link href="/imports" aria-current={active === "imports" ? "page" : undefined} className={active === "imports" ? "is-active" : ""}>
-          <Images size={15} /> <span>사진 가져오기</span>
         </Link>
       </nav>
       <div className="travel-app-actions">

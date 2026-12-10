@@ -372,6 +372,7 @@ export function usePlaceDiscovery() {
   return {
     provider, changeProvider, search, selectRegion, switchRegionMode, cancelViewportRefresh, reset, results, busy, error, region, click, nextPage, loadMore,
     regionPlaces, regionMapPlaces, showRegionPlace, regionSelectedPlaceId,
+    clearRegionPlaceSelection: () => setRegionSelectedPlaceId(null),
     regionStart, regionPage, setRegionPage, regionCategory, changeRegionCategory,
     regionFetchedAt, regionSnapshotStale, regionRefreshing, regionRefreshFailed,
     refreshRegion,

@@ -8,6 +8,7 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 - **Status**: draft
 - **Port**: 3043
 - **Auth**: via `travel-api-fastapi` session — serviceKey `travel`
+- **Icon letter**: T
 
 위 헤더 값은 루트 `.workspace-registry.yaml` 과 일치해야 한다 (`.scripts/check-workspace.sh` 가 검증).
 
@@ -44,7 +45,7 @@ Next.js frontend for the standalone travel map service. This repo owns the trave
 ## Project Direction
 
 - 지도 높이는 작업 화면의 높이로 제한하고, 저장 장소는 페이지당 8개를 표시한다.
-- 빈 지도 일반 클릭은 클릭 시 줌에 맞는 행정구역을 선택하고 저장 목록만 경계 안으로 좁힌다. ⌘/Ctrl+클릭과 명시적인 지역 추천은 같은 구역을 선택한 뒤 ‘새 장소 찾기’로 전환하는 단축 동작이다. 구역 메모는 두 탭과 접힌 사이드바 모두에서 접근할 수 있다.
+- 빈 지도 일반 클릭은 클릭 시 줌에 맞는 행정구역을 선택하고 저장 목록만 경계 안으로 좁힌다. ⌘/Ctrl+클릭과 명시적인 지역 추천은 같은 구역을 선택한 뒤 ‘새 장소 찾기’로 전환하는 단축 동작이다. 구역 메모는 검색 결과 노출 여부와 무관하게 왼쪽 리모컨에서 접근한다. 화면 변경은 [지도 화면 결정 기록](docs/map-workspace.md)을 따른다.
 - 새 장소 검색은 `GET /api/places/discover`로 검색 제출 시 호출한다. 결과 또는 지도 위 장소명을 선택하면 등록 양식을 채운다.
 - 지역 추천의 Todo 메모는 **현재 계정 × 행정구역 코드**에 연결된 개인 원본이다. 친구 장소 공개 범위와 무관하며, [공용 메모 계약](../.docs/TODO_EXTERNAL_MEMO_INTEGRATION.md)에 따라 같은 출처의 Travel API와 고정된 편집기 패키지만 사용한다.
 - API 호출은 `travel-api-fastapi` 를 직접 대상으로 한다. beer-house API를 거치지 않는다.

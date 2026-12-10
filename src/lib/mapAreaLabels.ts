@@ -41,7 +41,8 @@ export function setKoreanAreaLabels(map: MapLibreMap, enabled: boolean) {
     });
   }
 
-  const font = map.getSource('openmaptiles') ? 'Noto Sans Bold' : 'noto_sans_bold';
+  const night = Boolean(map.getSource('openmaptiles'));
+  const font = night ? 'Noto Sans Bold' : 'noto_sans_bold';
   for (const { level, minzoom, maxzoom, size, padding } of KOREA_AREA_LABELS) {
     const id = `travel-korean-area-${level}`;
     if (map.getLayer(id)) {
@@ -59,8 +60,8 @@ export function setKoreanAreaLabels(map: MapLibreMap, enabled: boolean) {
         visibility: enabled ? 'visible' : 'none',
       },
       paint: {
-        'text-color': level === 'province' ? '#23473d' : '#304a56',
-        'text-halo-color': '#f8fbf8',
+        'text-color': night ? '#e1e2df' : '#304a56',
+        'text-halo-color': night ? '#202932' : '#f8fbf8',
         'text-halo-width': 1.4,
       },
     });

@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from map_qa_browser import launch_map_browser
+from map_qa_intents import edit_open_place, place_results, run_area_search, run_saved_search
 
 
 def place(id_, name, lat, lng):
@@ -62,6 +63,9 @@ def test_link_registration(same_area=False):
         page.route("**/qa/**/*.pbf", lambda r: r.fulfill(status=204))
         page.goto(origin, wait_until="domcontentloaded")
         markers = page.locator("button.travel-marker-shell")
+        expect(markers).to_have_count(0)
+        expect(place_results(page)).to_have_count(0)
+        run_saved_search(page, "카페")
         expect(markers).to_have_count(2, timeout=20000)
         if same_area:
             page.evaluate("""() => {
@@ -78,18 +82,19 @@ def test_link_registration(same_area=False):
               }
               throw new Error('Map not available');
             }""")
-        area = page.get_by_role("button", name="이 지역 검색")
-        area.click()
+        run_saved_search(page)
+        run_area_search(page)
         expect(markers).to_have_count(2 if same_area else 1)
         if same_area:
             # Opening an editor zooms the camera. Saving must retain the earlier
             # area-search bounds so the other Kagoshima place stays loaded.
             original_area = queries[-1]
             page.get_by_role("button", name="가고시마 북쪽 카페", exact=True).click()
+            edit_open_place(page)
             page.get_by_label("장소명", exact=True).fill("가고시마 북쪽 카페 수정")
-            page.get_by_role("button", name="장소 저장", exact=True).click()
-            expect(page.locator(".travel-place-row")).to_have_count(2)
-            expect(page.locator(".travel-place-row").filter(has_text="가고시마 북쪽 카페 수정")).to_have_count(1)
+            page.get_by_role("button", name="수정", exact=True).click()
+            expect(place_results(page)).to_have_count(2)
+            expect(place_results(page).filter(has_text="가고시마 북쪽 카페 수정")).to_have_count(1)
             expect(markers).to_have_count(2)
             assert queries[-1] == original_area, queries
             page.get_by_role("button", name="장소 상세 닫기").click()
@@ -97,17 +102,18 @@ def test_link_registration(same_area=False):
         page.get_by_role("textbox", name="저장한 장소 검색").press("Enter")
         expect(page.get_by_label("장소명", exact=True)).to_have_value(new["name"])
         expect(markers).to_have_count(2)
-        page.get_by_role("button", name="장소 등록", exact=True).click()
-        expect(page.get_by_role("button", name="장소 저장", exact=True)).to_be_visible()
+        page.get_by_role("button", name="저장", exact=True).click()
+        expect(page.get_by_role("button", name="장소 수정", exact=True)).to_be_visible()
         expect(markers).to_have_count(3)
         assert queries[-1] == {}, queries
-        expect(page.locator(".travel-place-row")).to_have_count(3)
+        expect(place_results(page)).to_have_count(3)
         if same_area:
             # Edit again after registering a linked place in the same city.
+            edit_open_place(page)
             page.get_by_label("특이사항", exact=True).fill("같은 지역에서 다시 저장")
-            page.get_by_role("button", name="장소 저장", exact=True).click()
+            page.get_by_role("button", name="수정", exact=True).click()
             expect(markers).to_have_count(3)
-            expect(page.locator(".travel-place-row")).to_have_count(3)
+            expect(place_results(page)).to_have_count(3)
             assert queries[-1] == {}, queries
         # The camera animates after following the link. Wait for its final viewport.
         page.wait_for_function("""async () => {
@@ -122,7 +128,7 @@ def test_link_registration(same_area=False):
           await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
           return centered();
         }""")
-        area.click()
+        run_area_search(page)
         expect(markers).to_have_count(1)
         assert "sw_lat" in queries[-1], queries
         browser.close()

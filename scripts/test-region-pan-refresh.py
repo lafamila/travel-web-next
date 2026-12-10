@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 from map_qa_browser import launch_map_browser
+from map_qa_intents import enter_region_search, place_results
 
 
 ORIGIN = "http://localhost:3043"
@@ -92,9 +93,8 @@ def install_routes(page, fixture: RecommendationFixture) -> None:
 def open_region(page):
     canvas = page.locator(".maplibregl-canvas")
     expect(canvas).to_be_visible(timeout=20_000)
-    page.get_by_role("button", name="지도에서 추천 지역 선택").click()
-    canvas.press("Enter")
-    rows = page.get_by_label("지역 추천 목록").locator(".travel-place-row")
+    enter_region_search(page)
+    rows = place_results(page)
     expect(rows.first).to_be_visible(timeout=20_000)
     return canvas, rows
 
@@ -116,7 +116,8 @@ def test_region_pan_preserves_snapshot_scope() -> None:
         assert 2 <= len(fixture.snapshot_reads[0]["anchors"]) <= 5
         box = canvas.bounding_box()
         x = box["x"] + box["width"] * 0.24
-        y = box["y"] + box["height"] * 0.7
+        # Keep the gesture clear of the bottom search dock in the map-first UI.
+        y = box["y"] + box["height"] * 0.35
 
         def pan(fraction):
             page.mouse.move(x, y)
@@ -129,7 +130,9 @@ def test_region_pan_preserves_snapshot_scope() -> None:
         pan(0.12)
         pan(0.16)
         assert len(fixture.snapshot_reads) == 1
-        pan(0.23)
+        # The map now owns the full viewport; cross the 40% refresh threshold
+        # decisively after the two sub-threshold moves.
+        pan(0.35)
         assert len(fixture.snapshot_reads) == 2
         assert fixture.snapshot_reads[0]["anchors"] != fixture.snapshot_reads[1]["anchors"]
         expect(rows.first).to_be_visible()
@@ -186,8 +189,7 @@ def test_initial_snapshot_failure_recovers_with_one_forced_refresh() -> None:
     def verify(page, fixture):
         canvas = page.locator(".maplibregl-canvas")
         expect(canvas).to_be_visible(timeout=20_000)
-        page.get_by_role("button", name="지도에서 추천 지역 선택").click()
-        canvas.press("Enter")
+        enter_region_search(page)
 
         expect(page.get_by_role("alert").filter(has_text="지역 추천을 불러오지 못했습니다")).to_be_visible(timeout=20_000)
         expect(page.get_by_role("button", name="다시 시도", exact=True)).to_be_visible()
@@ -199,7 +201,7 @@ def test_initial_snapshot_failure_recovers_with_one_forced_refresh() -> None:
 
         page.get_by_role("button", name="추천 목록 새로고침", exact=True).click()
 
-        rows = page.get_by_label("지역 추천 목록").locator(".travel-place-row")
+        rows = place_results(page)
         expect(rows.first).to_contain_text("갱신 후보")
         refreshed_time = page.locator(f'time[datetime="{REFRESHED_AT}"]')
         expect(refreshed_time).to_be_visible()

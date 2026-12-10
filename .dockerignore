@@ -6,3 +6,5 @@ npm-debug.log*
 .env.*
 !.env.example
 .idea
+.omx
+**/__pycache__

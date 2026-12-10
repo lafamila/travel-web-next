@@ -13,11 +13,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 from playwright.sync_api import Page, Route, expect, sync_playwright
 from map_qa_browser import launch_map_browser
+from map_qa_intents import place_results, result_carousel, run_area_search, run_saved_search
 
 
 ORIGIN = "http://localhost:3043"
 MEMO_ROUTE = re.compile(r"^/api/regions/([^/]+)/todo-memo/binding$")
 SAVED_REGION_SCREENSHOT = "/private/tmp/travel-region-saved-selection.png"
+SAVED_QUERY = "저장"
 
 
 def saved_place(index: int, latitude: float, longitude: float) -> dict:
@@ -213,24 +215,23 @@ def observe_saved_tab_transitions(page: Page) -> None:
 
 def load_bounded_saved_list(page: Page, fixture: SelectionFixture) -> None:
     jump_to_test_region(page)
-    page.get_by_role("button", name="이 지역 검색").click()
+    run_area_search(page)
     saved_count(page, len(BOUNDED_SAVED_PLACES))
     assert "sw_lat" in fixture.place_reads[-1]
 
 
 def expect_saved_list_pending_without_results(page: Page) -> None:
-    saved_list = page.get_by_label("저장한 장소 목록")
+    saved_list = result_carousel(page)
     expect(saved_list).to_have_attribute("aria-busy", "true")
     expect(saved_list.get_by_role("status")).to_have_text("저장한 장소를 불러오는 중")
-    expect(saved_list.locator(".travel-place-row")).to_have_count(0)
+    expect(place_results(page)).to_have_count(0)
     expect(saved_list).not_to_contain_text("저장된 장소가 없습니다.")
     expect(saved_list).not_to_contain_text("이 행정구역에 조건에 맞는 저장 장소가 없습니다.")
     expect(page.get_by_label("장소 목록 페이지")).to_have_text("")
 
 
 def saved_count(page: Page, count: int) -> None:
-    pagination = page.get_by_label("장소 목록 페이지")
-    expect(pagination).to_contain_text(f"{count}곳")
+    expect(page.get_by_label("장소 목록 페이지")).to_contain_text(f"{count}곳")
 
 
 def expect_saved_tab(page: Page) -> None:
@@ -248,7 +249,7 @@ def run_browser(test) -> None:
         page = browser.new_page(viewport={"width": 1320, "height": 840})
         install_routes(page, fixture)
         page.goto(ORIGIN, wait_until="domcontentloaded")
-        expect(page.get_by_label("저장한 장소 목록")).to_be_visible(timeout=20_000)
+        expect(page.locator(".maplibregl-canvas")).to_be_visible(timeout=20_000)
         test(page, fixture)
         browser.close()
 
@@ -256,21 +257,26 @@ def run_browser(test) -> None:
 def test_plain_click_scopes_saved_places_without_recommendations() -> None:
     def verify(page: Page, fixture: SelectionFixture) -> None:
         expect_saved_tab(page)
+        expect(place_results(page)).to_have_count(0)
+        run_saved_search(page, SAVED_QUERY)
         saved_count(page, 10)
         jump_to_test_region(page)
+        reads_before_selection = len(fixture.place_reads)
         canvas_click(page)
 
         expect_saved_tab(page)
         expect(page.get_by_role("button", name=re.compile(r".+ Todo 메모 열기$"))).to_be_visible(timeout=20_000)
+        assert len(fixture.place_reads) == reads_before_selection, "Selecting a region ran saved search"
+        run_saved_search(page, SAVED_QUERY)
         saved_count(page, 9)
-        expect(page.get_by_label("저장한 장소 목록")).not_to_contain_text("부산 저장 10")
+        expect(result_carousel(page)).not_to_contain_text("부산 저장 10")
         assert fixture.recommendation_reads == []
         page.screenshot(path=SAVED_REGION_SCREENSHOT, full_page=True)
 
-        # Filtering still respects normal pagination: nine region places => two pages.
+        # Filtering still respects normal pagination inside the horizontal carousel.
         expect(page.get_by_label("장소 목록 페이지")).to_contain_text("1 / 2")
         page.get_by_role("button", name="다음 페이지").click()
-        expect(page.get_by_label("저장한 장소 목록")).to_contain_text("서울 저장 9")
+        expect(result_carousel(page)).to_contain_text("서울 저장 9")
 
         page.get_by_role("button", name=re.compile(r".+ Todo 메모 열기$")).click()
         expect(page.get_by_role("dialog")).to_be_visible()
@@ -286,6 +292,7 @@ def test_plain_click_scopes_saved_places_without_recommendations() -> None:
 
 def test_tab_switch_fetches_recommendations_but_retains_region() -> None:
     def verify(page: Page, fixture: SelectionFixture) -> None:
+        run_saved_search(page, SAVED_QUERY)
         jump_to_test_region(page)
         canvas_click(page)
         expect_saved_tab(page)
@@ -299,6 +306,7 @@ def test_tab_switch_fetches_recommendations_but_retains_region() -> None:
 
         page.get_by_role("button", name="저장한 장소").click()
         expect_saved_tab(page)
+        run_saved_search(page, SAVED_QUERY)
         saved_count(page, 9)
         expect(page.get_by_role("button", name=re.compile(r".+ Todo 메모 열기$"))).to_be_visible()
         assert len(fixture.recommendation_reads) == 1
@@ -308,6 +316,7 @@ def test_tab_switch_fetches_recommendations_but_retains_region() -> None:
 
 def test_discovery_empty_map_double_click_only_zooms_and_next_plain_click_selects_saved_region() -> None:
     def verify(page: Page, fixture: SelectionFixture) -> None:
+        run_saved_search(page, SAVED_QUERY)
         jump_to_test_region(page)
         page.get_by_role("button", name="새 장소 찾기").click()
         expect_discover_tab(page)
@@ -353,7 +362,7 @@ def test_region_selection_hides_bounded_rows_while_broader_saved_list_is_pending
 
         fixture.release_broad_read()
         saved_count(page, 9)
-        expect(page.get_by_label("저장한 장소 목록")).not_to_contain_text("부산 저장 10")
+        expect(result_carousel(page)).not_to_contain_text("부산 저장 10")
 
     run_browser(verify)
 
@@ -365,13 +374,13 @@ def test_failed_broader_saved_list_read_shows_scoped_retry_for_same_scope() -> N
         reads_before_selection = len(fixture.place_reads)
 
         canvas_click(page)
-        saved_list = page.get_by_label("저장한 장소 목록")
+        saved_list = result_carousel(page)
         expect(saved_list).to_have_attribute("aria-busy", "false")
         alert = saved_list.get_by_role("alert")
         expect(alert).to_contain_text("저장한 장소를 불러오지 못했습니다.")
         retry = alert.get_by_role("button", name="다시 시도")
         expect(retry).to_be_visible()
-        expect(saved_list.locator(".travel-place-row")).to_have_count(0)
+        expect(place_results(page)).to_have_count(0)
         expect(saved_list).not_to_contain_text("저장된 장소가 없습니다.")
         expect(saved_list).not_to_contain_text("이 행정구역에 조건에 맞는 저장 장소가 없습니다.")
         expect(page.get_by_label("장소 목록 페이지")).to_have_text("")
@@ -388,6 +397,7 @@ def test_failed_broader_saved_list_read_shows_scoped_retry_for_same_scope() -> N
 
 def test_modifier_click_matches_plain_select_then_discover() -> None:
     def verify(page: Page, fixture: SelectionFixture) -> None:
+        run_saved_search(page, SAVED_QUERY)
         jump_to_test_region(page)
         canvas_click(page)
         page.get_by_role("button", name="새 장소 찾기").click()
@@ -408,6 +418,7 @@ def test_modifier_click_matches_plain_select_then_discover() -> None:
 
 def test_saved_marker_keeps_original_place_action() -> None:
     def verify(page: Page, fixture: SelectionFixture) -> None:
+        run_saved_search(page, SAVED_QUERY)
         jump_to_test_region(page)
         marker = page.locator('.travel-marker-shell[aria-label="서울 저장 1"]')
         expect(marker).to_be_visible(timeout=20_000)
@@ -423,11 +434,12 @@ def test_saved_marker_keeps_original_place_action() -> None:
 
 def test_selected_region_memo_remains_reachable_when_sidebar_is_collapsed() -> None:
     def verify(page: Page, fixture: SelectionFixture) -> None:
+        run_saved_search(page, SAVED_QUERY)
         jump_to_test_region(page)
         canvas_click(page)
         memo = page.get_by_role("button", name=re.compile(r".+ Todo 메모 열기$"))
         expect(memo).to_be_visible(timeout=20_000)
-        page.get_by_role("button", name="장소 목록 접기").click()
+        page.get_by_role("button", name="검색 결과 접기").click()
 
         # A selected administrative region owns its memo independently from the
         # saved/discovery list presentation and sidebar visibility.

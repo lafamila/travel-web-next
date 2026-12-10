@@ -9,6 +9,7 @@ import {
   mapPlaceCategory,
   type PlaceMarkerMode,
 } from './mapPlaceMarker';
+import { TRAVEL_PLACE_CATEGORIES } from './travelOptions';
 import type { TravelDiscoveredPlace } from './types';
 
 const SOURCE_ID = 'travel-region-selection';
@@ -76,17 +77,23 @@ function candidateElement(
   offset: [number, number],
   onClick: CandidateClickHandler,
 ) {
+  const category = mapPlaceCategory(place.primaryType);
+  const categoryLabel = TRAVEL_PLACE_CATEGORIES.find((option) => option.value === category)?.label ?? '추천 장소';
+  const rating = place.rating && place.reviewCount
+    ? `★ ${place.rating.toFixed(1)} (${place.reviewCount.toLocaleString()})`
+    : null;
   const element = createPlaceMarkerElement({
     name: place.name,
-    category: mapPlaceCategory(place.primaryType),
+    category,
     imageUrl: place.thumbnailUrl || place.coverImageUrl,
+    context: categoryLabel,
+    detail: [place.address || place.areaName, rating].filter(Boolean).join(' · '),
     mode,
     offset,
     rank: index + 1,
     rootClassName: 'travel-region-marker',
   });
   element.dataset.regionPlaceId = place.id;
-  element.title = place.name;
   const selectCandidate = (event: MouseEvent) => {
     event.stopPropagation();
     onClick(place, event);

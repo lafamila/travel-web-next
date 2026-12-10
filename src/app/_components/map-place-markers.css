@@ -1,0 +1,278 @@
+.travel-map .travel-marker-shell {
+  width: auto;
+  height: auto;
+  overflow: visible;
+  padding: 0;
+  color: inherit;
+  line-height: 1;
+  isolation: isolate;
+}
+
+.travel-map .maplibregl-marker.travel-marker-shell:is(:hover, :focus, :focus-visible) {
+  z-index: 1200 !important;
+}
+
+.travel-marker-shell:focus-visible .travel-marker {
+  outline: 3px solid #a5f1de;
+  outline-offset: 3px;
+}
+
+.travel-marker {
+  overflow: visible;
+}
+
+.travel-marker--thumbnail,
+.travel-marker--thumbnail:hover {
+  position: relative;
+  display: block;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  border: 2px solid #fff;
+  border-radius: 8px;
+  background: #293337;
+  box-shadow: 0 5px 14px #14283266;
+  transform: none;
+  transition: border-color 160ms ease, box-shadow 160ms ease;
+}
+
+.travel-marker--thumbnail::after {
+  position: absolute;
+  z-index: -1;
+  left: 50%;
+  bottom: -5px;
+  width: 9px;
+  height: 9px;
+  border-right: 2px solid #fff;
+  border-bottom: 2px solid #fff;
+  background: #293337;
+  content: '';
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.travel-marker--thumbnail:is(.travel-marker--active, .travel-marker--multi) {
+  border-color: #a5f1de;
+  box-shadow: 0 0 0 2px #2d7160, 0 6px 16px #14283270;
+}
+
+.travel-marker__image--thumbnail {
+  position: relative;
+  z-index: 2;
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  border-radius: 6px;
+  background: #293337;
+}
+
+.travel-marker__image--thumbnail img,
+.travel-marker__context-preview img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.travel-marker__context {
+  pointer-events: none;
+}
+
+.travel-marker--thumbnail .travel-marker__context {
+  position: absolute;
+  z-index: 1;
+  top: -2px;
+  left: calc(100% - 8px);
+  display: flex;
+  width: min(196px, calc(var(--travel-marker-context-max-width, 240px) - 44px));
+  height: 44px;
+  align-items: center;
+  overflow: hidden;
+  border: 1px solid #536168;
+  border-left: 0;
+  border-radius: 0 8px 8px 0;
+  background: #20282b;
+  box-shadow: 0 7px 20px #0b151b66;
+  opacity: 0;
+  padding: 5px 9px 5px 17px;
+  transform: scaleX(0.08);
+  transform-origin: left center;
+  transition: opacity 150ms ease, transform 180ms ease;
+  visibility: hidden;
+}
+
+.travel-marker--thumbnail.travel-marker--align-left .travel-marker__context {
+  right: calc(100% - 8px);
+  left: auto;
+  border-right: 0;
+  border-left: 1px solid #536168;
+  border-radius: 8px 0 0 8px;
+  padding-right: 17px;
+  padding-left: 9px;
+  transform-origin: right center;
+}
+
+.travel-marker--category,
+.travel-marker--category:hover {
+  position: relative;
+  display: grid;
+  width: 32px;
+  min-width: 32px;
+  height: 42px;
+  place-items: center;
+  overflow: visible;
+}
+
+.travel-marker--category .travel-marker__context {
+  position: absolute;
+  z-index: 3;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  display: grid;
+  width: min(240px, var(--travel-marker-context-max-width, 240px));
+  min-height: 72px;
+  grid-template-columns: 54px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  border: 1px solid #536168;
+  border-radius: 8px;
+  background: #20282b;
+  box-shadow: 0 8px 24px #0b151b73;
+  opacity: 0;
+  padding: 8px;
+  transform: translateX(calc(-50% + var(--travel-marker-context-shift-x, 0px))) translateY(5px) scale(.97);
+  transition: opacity 150ms ease, transform 180ms ease;
+  visibility: hidden;
+}
+
+.travel-marker--category .travel-marker__context::after {
+  position: absolute;
+  left: calc(50% - var(--travel-marker-context-shift-x, 0px));
+  bottom: -6px;
+  width: 10px;
+  height: 10px;
+  border-right: 1px solid #536168;
+  border-bottom: 1px solid #536168;
+  background: #20282b;
+  content: '';
+  transform: translateX(-50%) rotate(45deg);
+}
+
+.travel-marker--category.travel-marker--align-bottom .travel-marker__context {
+  top: calc(100% + 10px);
+  bottom: auto;
+  transform: translateX(calc(-50% + var(--travel-marker-context-shift-x, 0px))) translateY(-5px) scale(.97);
+}
+
+.travel-marker--category.travel-marker--align-bottom .travel-marker__context::after {
+  top: -6px;
+  bottom: auto;
+  border: 0;
+  border-top: 1px solid #536168;
+  border-left: 1px solid #536168;
+}
+
+.travel-marker-shell:is(:hover, :focus, :focus-visible) .travel-marker:not(.travel-marker--draft) > .travel-marker__context {
+  opacity: 1;
+  visibility: visible;
+}
+
+.travel-marker-shell:is(:hover, :focus, :focus-visible) .travel-marker--thumbnail > .travel-marker__context {
+  transform: scaleX(1);
+}
+
+.travel-marker-shell:is(:hover, :focus, :focus-visible) .travel-marker--category > .travel-marker__context {
+  transform: translateX(calc(-50% + var(--travel-marker-context-shift-x, 0px))) translateY(0) scale(1);
+}
+
+.travel-marker__context-preview {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  width: 54px;
+  height: 54px;
+  overflow: hidden;
+  place-items: center;
+  border: 1px solid #66747a;
+  border-radius: 6px;
+  background: #293337;
+}
+
+.travel-marker__context-copy {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+  color: #f3f6f5;
+  text-align: left;
+}
+
+.travel-marker .travel-marker__context .travel-marker__label,
+.travel-marker .travel-marker__context .travel-marker__metadata,
+.travel-marker .travel-marker__context .travel-marker__detail {
+  position: static;
+  display: block;
+  max-width: none;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  opacity: 1;
+  pointer-events: none;
+  text-overflow: ellipsis;
+  transform: none;
+  translate: none;
+  white-space: nowrap;
+}
+
+.travel-marker__label {
+  color: #fff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.travel-marker__metadata,
+.travel-marker__detail {
+  color: #c6d0d2;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.1;
+}
+
+.travel-marker .travel-marker__context .travel-marker__metadata {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.travel-marker__bookmark {
+  display: inline-block;
+  width: 8px;
+  height: 11px;
+  flex: none;
+  border: 1px solid #e7d7a6;
+  background: #e7d7a6;
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 72%, 0 100%);
+}
+
+.travel-marker__detail {
+  color: #9fb0b4;
+}
+
+.travel-marker__fallback-glyph {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: #d8e2e2;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .travel-marker--thumbnail,
+  .travel-marker__context {
+    transition-duration: .01ms !important;
+  }
+}

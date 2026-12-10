@@ -7,11 +7,17 @@ import type {
 } from 'react';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { MapBounds, PlaceMarkerMode } from './TravelMapBoard';
+import type { MapBounds, MapNavigation, PlaceMarkerMode } from './TravelMapBoard';
+import { MapOptions, MapTool } from './MapRemote';
 import {
   ArchiveRestore,
+  Bookmark,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  Clock3,
+  FileText,
   Globe,
   Image as ImageIcon,
   Layers2,
@@ -21,18 +27,27 @@ import {
   MapPin,
   MapPinPlus,
   MapPinned,
-  PanelLeftClose,
-  PanelLeftOpen,
+  Compass,
+  LogOut,
+  Map as MapGlyph,
+  Minus,
+  Navigation2,
+  Pencil,
+  Plus,
+  Users,
   Plane,
   RefreshCw,
+  RotateCcw,
   Scan,
   Search,
+  Sparkles,
   Tags,
   Trash2,
+  UserRound,
   X,
 } from 'lucide-react';
 import { DeletedPlacesModal } from './DeletedPlacesModal';
-import { ImageGalleryModal } from './ImageGalleryModal';
+import { ImageGalleryModal, PastedImageConfirmModal } from './ImageGalleryModal';
 import { PlacePhotoStrip } from './PlacePhotoStrip';
 import { RegionMemoControl } from './RegionMemoControl';
 import { usePlaceDiscovery } from './usePlaceDiscovery';
@@ -73,6 +88,10 @@ import { useAuth } from '@/contexts/AuthContext';
 import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
 import { containsAdminPoint, regionMemoTarget, type RegionSelectionMode } from '@/lib/mapAdminSelection';
+import { isCompactMap, MAP_MAX_ZOOM, useCompactMap } from '@/lib/mapViewport';
+import { CandidatePreview, type PreviewPlace } from './CandidatePreview';
+import './travel-search-dock.css';
+import './place-detail-drawer.css';
 
 const TravelMapBoard = dynamic(
   () => import('./TravelMapBoard').then((module) => module.TravelMapBoard),
@@ -113,6 +132,14 @@ function isSupportedMapLink(value: string) {
 
 function normalizePlaceName(value: string) {
   return value.toLocaleLowerCase('ko-KR').replace(/[^\p{L}\p{N}]/gu, '');
+}
+
+function ownPlaceAtCandidate(places: TravelPlaceInterface[], candidate: PreviewPlace, accountId: string) {
+  const name = normalizePlaceName(candidate.name) || candidate.name;
+  return places.find(place => place.ownerAccountId === accountId
+    && (normalizePlaceName(place.name) || place.name) === name
+    && Math.hypot((place.latitude - candidate.latitude) * 111_000,
+      (place.longitude - candidate.longitude) * 111_000 * Math.cos(candidate.latitude * Math.PI / 180)) <= 50);
 }
 
 const REGION_FETCH_TIME_FORMAT = new Intl.DateTimeFormat('ko-KR', {
@@ -207,29 +234,56 @@ const DEFAULT_REVIEW_FORM = {
 
 type TopPanelMode = 'export' | 'import' | null;
 type EditorMode = 'create' | 'edit' | null;
-type ExpectationFilter = 'all' | TravelPlaceExpectation;
 type VisitFilter = 'all' | 'unvisited' | 'visited';
+type CategoryFilter = 'all' | TravelPlaceCategory;
 type PlaceListScope = { bounds?: MapBounds; keyword?: string };
 type PlaceListState = { status: 'loading' | 'ready' } | { status: 'error'; scope: PlaceListScope };
+type PlaceDetailState = { placeId: string; status: 'loading' | 'error'; message?: string } | null;
 
 interface TravelPlannerProps {
   ownerFilter: TravelAccountInterface | null;
   onClearOwnerFilter: () => void;
+  onFriendsClick: () => void;
+  onLogout: () => void;
 }
 
-export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlannerProps) {
+export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick, onLogout }: TravelPlannerProps) {
   const { user } = useAuth();
+  const compactMap = useCompactMap();
+  const [previewPlace, setPreviewPlace] = useState<PreviewPlace | null>(null);
+  const quickSaveInFlight = useRef(false);
+  const [quickSaveError, setQuickSaveError] = useState<string | null>(null);
+  const [selectedPlaceDetail, setSelectedPlaceDetail] = useState<TravelPlaceInterface | null>(null);
+  const workspaceRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const viewport = window.visualViewport;
+    const workspace = workspaceRef.current;
+    if (!compactMap || !viewport || !workspace) return;
+    const fitKeyboard = () => {
+      if (viewport.scale === 1) workspace.style.setProperty('--map-visual-height', `${viewport.height}px`);
+    };
+    fitKeyboard();
+    viewport.addEventListener('resize', fitKeyboard);
+    return () => {
+      viewport.removeEventListener('resize', fitKeyboard);
+      workspace.style.removeProperty('--map-visual-height');
+    };
+  }, [compactMap]);
   const [places, setPlaces] = useState<TravelPlaceInterface[]>([]);
   const [placeListState, setPlaceListState] = useState<PlaceListState>({ status: 'loading' });
   const [courses, setCourses] = useState<TravelCourseInterface[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState<string | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
   const [editorMode, setEditorMode] = useState<EditorMode>(null);
+  const [placeEditActive, setPlaceEditActive] = useState(false);
+  const [placeDetailState, setPlaceDetailState] = useState<PlaceDetailState>(null);
   const [topPanelMode, setTopPanelMode] = useState<TopPanelMode>(null);
-  const [expectationFilter, setExpectationFilter] = useState<ExpectationFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<CategoryFilter>('all');
+  const [favoritesOnly, setFavoritesOnly] = useState(false);
   const [visitFilter, setVisitFilter] = useState<VisitFilter>('all');
-  const [placesOpen, setPlacesOpen] = useState(true);
-  const [mapActions, setMapActions] = useState<HTMLDivElement | null>(null);
+  const [placesOpen, setPlacesOpen] = useState(Boolean(ownerFilter));
+  const [resultsRequested, setResultsRequested] = useState(Boolean(ownerFilter));
+  const navigationRef = useRef<MapNavigation | null>(null);
   const [placePage, setPlacePage] = useState(1);
   const [listMode, setListMode] = useState<'saved' | 'discover'>('saved');
   const [discoveryQuery, setDiscoveryQuery] = useState('');
@@ -242,7 +296,10 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const [picking, setPicking] = useState(false);
   const [focusZoom, setFocusZoom] = useState<number>();
   const editorRef = useRef<HTMLElement>(null);
-  const discoveryListRef = useRef<HTMLDivElement>(null);
+  const resultTrackRef = useRef<HTMLDivElement>(null);
+  const savedResultScroll = useRef({ left: 0, top: 0 });
+  const restoreSavedResultScroll = useRef(false);
+  const [resultScroll, setResultScroll] = useState({ previous: false, next: false });
   const [deletedPlacesOpen, setDeletedPlacesOpen] = useState(false);
   const [duplicatePrompt, setDuplicatePrompt] = useState<{
     existingName: string;
@@ -267,6 +324,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     useState<string | null>(null);
   const [placeExternalPhotoUrls, setPlaceExternalPhotoUrls] = useState<string[]>([]);
   const [newPlaceFiles, setNewPlaceFiles] = useState<File[]>([]);
+  const [pendingPastedPlaceFiles, setPendingPastedPlaceFiles] = useState<File[]>([]);
   const [reviewForm, setReviewForm] = useState(DEFAULT_REVIEW_FORM);
   const [reviewFiles, setReviewFiles] = useState<File[]>([]);
   const [reviewComposerOpen, setReviewComposerOpen] = useState(false);
@@ -294,15 +352,17 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const pendingPlaceScope = useRef<PlaceListScope | null>(null);
   const placeListRequest = useRef(0);
 
-  const selectedPlace = places.find((place) => place.id === selectedPlaceId) ?? null;
+  const selectedPlace = selectedPlaceDetail?.id === selectedPlaceId ? selectedPlaceDetail
+    : places.find((place) => place.id === selectedPlaceId) ?? null;
   const displayedPlaces = useMemo(() => places.filter((place) => {
     const matchesOwner = !ownerFilter || place.ownerAccountId === ownerFilter.accountId;
-    const matchesExpectation = expectationFilter === 'all' || place.expectation === expectationFilter;
+    const matchesCategory = categoryFilter === 'all' || place.category === categoryFilter;
+    const matchesExpectation = !favoritesOnly || place.expectation === 'confident';
     const matchesVisit = visitFilter === 'all' || (
       visitFilter === 'visited' ? place.reviewCount > 0 : place.reviewCount === 0
     );
-    return matchesOwner && matchesExpectation && matchesVisit;
-  }), [places, ownerFilter, expectationFilter, visitFilter]);
+    return matchesOwner && matchesCategory && matchesExpectation && matchesVisit;
+  }), [places, ownerFilter, categoryFilter, favoritesOnly, visitFilter]);
   // A region narrows the sidebar, not the saved markers available to click on the map.
   const savedRegionPlaces = useMemo(() => {
     const area = discovery.region;
@@ -315,7 +375,16 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   const pageCount = Math.max(1, Math.ceil(savedRegionPlaces.length / PLACES_PER_PAGE));
   const currentPage = Math.min(placePage, pageCount);
   const pagePlaces = savedRegionPlaces.slice((currentPage - 1) * PLACES_PER_PAGE, currentPage * PLACES_PER_PAGE);
-  const hasPlaceFilters = Boolean(keywordFilter) || expectationFilter !== 'all' || visitFilter !== 'all';
+  const discoveryMapPlaces = useMemo(() => {
+    const candidates = discovery.region ? discovery.regionMapPlaces : discovery.results ?? EMPTY_REGION_PLACES;
+    if (categoryFilter === 'all' || discovery.region) return candidates;
+    return candidates.filter((place) => mapPlaceCategory(place.primaryType) === categoryFilter);
+  }, [categoryFilter, discovery.region, discovery.regionMapPlaces, discovery.results]);
+  const discoveryPagePlaces = discovery.region ? discovery.regionPlaces : discoveryMapPlaces;
+  const hasPlaceFilters = Boolean(keywordFilter) || categoryFilter !== 'all' || favoritesOnly || visitFilter !== 'all';
+  const activeMapFilterCount = Number(categoryFilter !== 'all')
+    + Number(listMode === 'saved' && favoritesOnly)
+    + Number(listMode === 'saved' && visitFilter !== 'all');
   const selectedCourse = courses.find((course) => course.id === selectedCourseId) ?? null;
   const canResolveMapLink = user?.permission === 'admin' || user?.permission === 'superadmin';
   const canManageSelectedPlace = Boolean(
@@ -330,14 +399,16 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
   const syncPlacePhotos = (place: TravelPlaceInterface) => {
     const externalCover = getExternalPlaceCoverImageUrl(place);
+    const externalPhotos = getExternalPlacePhotoUrls(place);
     const separateCover = place.coverMediaId && !place.photoMediaIds.includes(place.coverMediaId);
     setStandaloneCoverUrl(separateCover ? place.coverImageUrl ?? null : null);
-    setPlacePhotoUrls(externalCover && !place.photoUrls.includes(externalCover)
-      ? [...place.photoUrls, externalCover] : place.photoUrls);
+    const galleryPhotoUrls = uniqueImageUrls(place.photoUrls, externalPhotos);
+    setPlacePhotoUrls(externalCover && !galleryPhotoUrls.includes(externalCover)
+      ? [...galleryPhotoUrls, externalCover] : galleryPhotoUrls);
     setPlaceCoverMediaId(place.coverMediaId ?? null);
     setPlacePhotoMediaIds(place.photoMediaIds);
     setPlaceExternalCoverImageUrl(externalCover);
-    setPlaceExternalPhotoUrls(getExternalPlacePhotoUrls(place));
+    setPlaceExternalPhotoUrls(externalPhotos);
     setNewPlaceFiles([]);
   };
 
@@ -427,11 +498,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       if (nextPlaceId) {
         const detail = await getTravelPlace(nextPlaceId);
         if (request !== placeListRequest.current || session !== editorSession.current) return;
+        setSelectedPlaceDetail(detail);
         setPlaces((prev) =>
           prev.map((place) => (place.id === detail.id ? detail : place)),
         );
         setSelectedPlaceId(detail.id);
-        if (editorMode === 'edit') {
+        if (editorMode === 'edit' && !placeEditActive) {
           syncPlaceForm(detail);
         }
       }
@@ -467,9 +539,15 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     }
   };
 
-  const handleRefreshPlaces = () => {
+  const handleRefreshPlaces = (scopeMode: 'viewport' | 'accessible' = 'viewport') => {
+    setResultsRequested(true);
+    setPlacesOpen(true);
+    setListMode('saved');
     setPlacePage(1);
-    const scope = keywordFilter ? { keyword: keywordFilter } : { bounds: readBoundsRef.current?.() };
+    if (listMode !== 'saved') void discovery.switchRegionMode('saved');
+    const scope = keywordFilter
+      ? { keyword: keywordFilter }
+      : scopeMode === 'accessible' ? {} : { bounds: readBoundsRef.current?.() };
     void loadTravelData(undefined, undefined, scope);
   };
 
@@ -480,20 +558,54 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const canReplacePhotoDraft = () => {
+    if (isSaving) {
+      setError('장소 저장이 끝난 뒤 다른 장소를 열 수 있습니다.');
+      return false;
+    }
+    if (!newPlaceFiles.length && !pendingPastedPlaceFiles.length) return true;
+    return window.confirm('아직 저장하지 않은 사진이 있습니다. 사진 초안을 버릴까요?');
+  };
+
   const openCreateEditor = (coords: { latitude: number; longitude: number }) => {
+    if (isCompactMap()) return false;
+    if (!canReplacePhotoDraft()) return false;
+    setPreviewPlace(null);
     editorSession.current++;
     setPicking(false);
     setSelectedPlaceId(null);
     setDraftPosition(coords);
     setEditorMode('create');
+    setPlaceEditActive(true);
+    setPlaceDetailState(null);
+    setPendingPastedPlaceFiles([]);
     setReviewComposerOpen(false);
     syncPlaceForm(null, coords);
     void addressLookup.lookup(coords.latitude, coords.longitude);
+    return true;
   };
 
-  const openResolvedCreateEditor = (resolved: Pick<TravelMapLinkResolutionInterface, 'name' | 'latitude' | 'longitude' | 'address' | 'openingHours' | 'primaryType' | 'coverImageUrl'>) => {
+  const openResolvedCreateEditor = (resolved: PreviewPlace) => {
+    const stored = isCompactMap() && user ? ownPlaceAtCandidate(places, resolved, user.id) : undefined;
+    if (stored) { void openEditEditor(stored.id); return true; }
+    if (!canReplacePhotoDraft()) return false;
     editorSession.current++;
     addressLookup.reset();
+    if (isCompactMap()) {
+      setEditorMode(null);
+      setPlaceEditActive(false);
+      setSelectedPlaceId(null);
+      setPendingPastedPlaceFiles([]);
+      setNewPlaceFiles([]);
+      setDraftPosition(null);
+      setPicking(false);
+      setCenter({ latitude: resolved.latitude, longitude: resolved.longitude });
+      setFocusZoom(MAP_MAX_ZOOM);
+      setPreviewPlace(resolved);
+      setQuickSaveError(null);
+      return true;
+    }
+    setPreviewPlace(null);
     setPlaceFormVersion((version) => version + 1);
     const coords = {
       latitude: resolved.latitude,
@@ -505,6 +617,9 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setSelectedPlaceId(null);
     setDraftPosition(coords);
     setEditorMode('create');
+    setPlaceEditActive(true);
+    setPlaceDetailState(null);
+    setPendingPastedPlaceFiles([]);
     setReviewComposerOpen(false);
     setPlaceForm({
       ...DEFAULT_PLACE_FORM,
@@ -523,23 +638,32 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setPlaceExternalCoverImageUrl(resolved.coverImageUrl ?? null);
     setPlaceExternalPhotoUrls(resolved.coverImageUrl ? [resolved.coverImageUrl] : []);
     setNewPlaceFiles([]);
+    return true;
   };
 
   const openEditEditor = async (placeId: string) => {
+    if (!canReplacePhotoDraft()) return false;
+    setPreviewPlace(null);
     const session = ++editorSession.current;
     addressLookup.reset();
     setPicking(false);
     setDraftPosition(null);
     setEditorMode('edit');
+    setPlaceEditActive(false);
+    setPlaceDetailState({ placeId, status: 'loading' });
+    setError(null);
+    setPendingPastedPlaceFiles([]);
     setReviewComposerOpen(false);
     setSelectedPlaceId(placeId);
     try {
       const detail = await getTravelPlace(placeId);
       if (session !== editorSession.current) return false;
+      setSelectedPlaceDetail(detail);
       setPlaces((prev) =>
         prev.map((place) => (place.id === detail.id ? detail : place)),
       );
       syncPlaceForm(detail);
+      setPlaceDetailState(null);
       setCenter({
         latitude: detail.latitude,
         longitude: detail.longitude,
@@ -547,29 +671,77 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       setFocusZoom(15);
       return true;
     } catch (loadError) {
-      setError(
-        loadError instanceof Error
-          ? loadError.message
-          : '장소 정보를 불러오지 못했습니다.',
-      );
+      if (session !== editorSession.current) return false;
+      const message = loadError instanceof Error
+        ? loadError.message
+        : '장소 정보를 불러오지 못했습니다.';
+      setPlaceDetailState({ placeId, status: 'error', message });
+      setError(message);
       return false;
     }
   };
 
-  const dismissEditor = () => {
+  const dismissEditor = (force = false) => {
+    if (!force && !canReplacePhotoDraft()) return false;
+    setPreviewPlace(null);
+    discovery.clearRegionPlaceSelection();
+    setSelectedPlaceDetail(null);
     editorSession.current++;
     addressLookup.reset();
     setEditorMode(null);
+    setPlaceEditActive(false);
+    setPlaceDetailState(null);
     setDraftPosition(null);
     setSelectedPlaceId(null);
     setReviewForm(DEFAULT_REVIEW_FORM);
     setReviewFiles([]);
     setReviewComposerOpen(false);
     setNewPlaceFiles([]);
+    setPendingPastedPlaceFiles([]);
     setDuplicatePrompt(null);
+    return true;
+  };
+
+  const saveCandidate = async (visibility: TravelVisibility) => {
+    const candidate = previewPlace;
+    if (!candidate || !user || isSaving || quickSaveInFlight.current) return;
+    quickSaveInFlight.current = true;
+    const session = editorSession.current;
+    setIsSaving(true);
+    setQuickSaveError(null);
+    try {
+      // A fresh lookup also resolves an earlier POST whose response never reached the phone.
+      const matches = await getTravelPlaces(undefined, candidate.name);
+      if (session !== editorSession.current) return;
+      const existing = ownPlaceAtCandidate(matches, candidate, user.id);
+      const photo = candidate.coverImageUrl || candidate.thumbnailUrl;
+      const saved = existing ?? await createTravelPlace({
+        name: candidate.name, latitude: candidate.latitude, longitude: candidate.longitude,
+        category: mapPlaceCategory(candidate.primaryType), address: candidate.address || undefined,
+        openingHours: candidate.openingHours || undefined, expectation: 'ordinary', visibility,
+        coverImageUrl: photo || null, photoUrls: photo ? [photo] : [], photoMediaIds: [], tags: [],
+      });
+      if (session !== editorSession.current) return;
+      setPreviewPlace(null);
+      setSelectedPlaceDetail(saved);
+      setSelectedPlaceId(saved.id);
+      setEditorMode('edit');
+      setPlaceEditActive(false);
+      setPlaceDetailState(null);
+      syncPlaceForm(saved);
+      const scope = pendingPlaceScope.current ?? appliedPlaceScope.current;
+      if (scope.bounds || scope.keyword) reloadSavedPlaces(scope);
+      else setPlaces(current => [saved, ...current.filter(p => p.id !== saved.id)]);
+    } catch (reason) {
+      if (session === editorSession.current) setQuickSaveError(reason instanceof Error ? reason.message : '장소를 저장하지 못했습니다.');
+    } finally {
+      quickSaveInFlight.current = false;
+      setIsSaving(false);
+    }
   };
 
   const handleMapPick = (coords: { latitude: number; longitude: number }) => {
+    if (isCompactMap()) return;
     setFocusZoom(undefined);
     setCenter(coords);
     openCreateEditor(coords);
@@ -588,6 +760,13 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     void openEditEditor(placeId);
   };
 
+  const handleSavedResultClick = (placeId: string) => {
+    const track = resultTrackRef.current;
+    if (track) savedResultScroll.current = { left: track.scrollLeft, top: track.scrollTop };
+    restoreSavedResultScroll.current = true;
+    handleMarkerClick(placeId);
+  };
+
   const handleMarkerLongPress = (placeId: string) => {
     setMultiSelectMode(true);
     setSelectedPlaceIds((prev) =>
@@ -596,11 +775,24 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   };
 
   const handleLookup = async () => {
-    if (isResolving) return;
+    if (isResolving || isSaving) return;
     if (!lookupQuery.trim()) {
-      if (keywordFilter) await clearKeywordFilter();
+      if (!keywordFilter) {
+        handleRefreshPlaces(compactMap ? 'accessible' : 'viewport');
+        return;
+      }
+      setResultsRequested(true);
+      setPlacesOpen(true);
+      setListMode('saved');
+      if (listMode !== 'saved') void discovery.switchRegionMode('saved');
+      await clearKeywordFilter();
       return;
     }
+
+    setResultsRequested(true);
+    setPlacesOpen(true);
+    setListMode('saved');
+    if (listMode !== 'saved') void discovery.switchRegionMode('saved');
 
     const trimmed = lookupQuery.trim();
 
@@ -624,7 +816,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         setPlacePage(1);
 
         // Duplicate check: 50m radius (coordinates only, name can differ)
-        const duplicate = freshPlaces
+        const duplicate = isCompactMap() && user ? ownPlaceAtCandidate(freshPlaces, resolved, user.id) : freshPlaces
           .map((place) => {
             const dLat = (place.latitude - coords.latitude) * 111_000;
             const dLng =
@@ -642,7 +834,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
         if (duplicate) {
           const opened = await openEditEditor(duplicate.id);
-          if (opened) {
+          if (opened && !isCompactMap()) {
             setDuplicatePrompt({
               existingName: duplicate.name,
               resolved,
@@ -718,7 +910,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setIsResolving(true);
     setError(null);
     try {
-      if (!(await refreshPlaceList({ bounds: worldwide ? undefined : readBoundsRef.current?.() }))) return;
+      if (!(await refreshPlaceList({ bounds: worldwide || compactMap ? undefined : readBoundsRef.current?.() }))) return;
       setPlacePage(1);
     } catch (lookupError) {
       setError(
@@ -731,7 +923,65 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     }
   };
 
-  const followRegionViewport = Boolean(discovery.click && placesOpen && listMode === 'discover' && !editorMode && !picking && !regionPicking);
+  const handleDiscoverySearch = () => {
+    if (discovery.busy || discoveryQuery.trim().length < 2) return;
+    setResultsRequested(true);
+    setPlacesOpen(true);
+    void discovery.search(discoveryQuery);
+  };
+
+  const handleSearchFocus = () => {
+    if (!compactMap || placesOpen) return;
+    setResultsRequested(true);
+    setPlacesOpen(true);
+    navigationRef.current?.zoomForMobileSearch();
+  };
+
+  const updateResultScroll = useCallback(() => {
+    const track = resultTrackRef.current;
+    if (!track) {
+      setResultScroll({ previous: false, next: false });
+      return;
+    }
+    const max = track.scrollWidth - track.clientWidth;
+    setResultScroll({
+      previous: track.scrollLeft > 2,
+      next: max - track.scrollLeft > 2,
+    });
+  }, []);
+
+  const scrollResults = (direction: -1 | 1) => {
+    const track = resultTrackRef.current;
+    if (!track) return;
+    track.scrollBy({ left: direction * Math.max(track.clientWidth * 0.82, 220), behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const track = resultTrackRef.current;
+    if (!track || !placesOpen) return;
+    const frame = requestAnimationFrame(updateResultScroll);
+    const observer = new ResizeObserver(updateResultScroll);
+    observer.observe(track);
+    track.addEventListener('scroll', updateResultScroll, { passive: true });
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      track.removeEventListener('scroll', updateResultScroll);
+    };
+  }, [placesOpen, listMode, currentPage, discovery.regionPage, pagePlaces.length, discoveryPagePlaces.length, updateResultScroll]);
+
+  useEffect(() => {
+    resultTrackRef.current?.scrollTo({ left: 0, top: 0 });
+  }, [listMode, currentPage, discovery.regionPage, categoryFilter, favoritesOnly, visitFilter]);
+
+  useEffect(() => {
+    if (!placesOpen || editorMode || previewPlace || !restoreSavedResultScroll.current) return;
+    restoreSavedResultScroll.current = false;
+    const frame = requestAnimationFrame(() => resultTrackRef.current?.scrollTo(savedResultScroll.current));
+    return () => cancelAnimationFrame(frame);
+  }, [placesOpen, editorMode, previewPlace]);
+
+  const followRegionViewport = Boolean(discovery.click && placesOpen && listMode === 'discover' && !editorMode && !previewPlace && !picking && !regionPicking);
   const { cancelViewportRefresh } = discovery;
   useEffect(() => {
     if (!followRegionViewport) cancelViewportRefresh();
@@ -742,13 +992,39 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     setListMode(mode);
     setRegionPicking(false);
     setPlacePage(1);
+    if (mode === 'discover') {
+      setFavoritesOnly(false);
+      setVisitFilter('all');
+    }
+    if (mode === 'discover' && discovery.click) {
+      setResultsRequested(true);
+      setPlacesOpen(true);
+    }
     void discovery.switchRegionMode(mode);
+  };
+
+  const changeCategoryFilter = (category: CategoryFilter) => {
+    setCategoryFilter(category);
+    setPlacePage(1);
+    discovery.changeRegionCategory(category);
+  };
+
+  const resetMapFilters = () => {
+    changeCategoryFilter('all');
+    setFavoritesOnly(false);
+    setVisitFilter('all');
+    setPlacePage(1);
   };
 
   const handleRegionPick = (coords: { latitude: number; longitude: number }, zoom: number, bounds: MapBounds, mode: RegionSelectionMode) => {
     setRegionPicking(false);
     setPicking(false);
-    setPlacesOpen(true);
+    if (mode === 'discover') {
+      setFavoritesOnly(false);
+      setVisitFilter('all');
+      setResultsRequested(true);
+      setPlacesOpen(true);
+    }
     setListMode(mode);
     setPlacePage(1);
     // "이 지역 검색" may have loaded only the viewport, which can cut across a district.
@@ -779,7 +1055,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     return uploadTravelFiles(files, folder);
   };
 
-  const appendClipboardImages = useCallback((
+  const appendClipboardImages = (
     event: Pick<ClipboardEvent, 'clipboardData' | 'preventDefault'>,
     setFiles: Dispatch<SetStateAction<File[]>>,
   ) => {
@@ -791,17 +1067,61 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
     event.preventDefault();
     setFiles((prev) => [...prev, ...imageFiles]);
     setError(null);
-  }, []);
+  };
 
   useEffect(() => {
-    if (editorMode !== 'create' || isSaving) return;
-    const pasteIntoDraft = (event: ClipboardEvent) => {
+    const canAddPlacePhotos = editorMode === 'create' || (
+      editorMode === 'edit' && canManageSelectedPlace && !placeDetailState
+    );
+    if (!canAddPlacePhotos || isSaving) return;
+    const previewPastedImages = (event: ClipboardEvent) => {
       if (event.defaultPrevented || document.querySelector('[aria-modal="true"], dialog[open]')) return;
-      appendClipboardImages(event, setNewPlaceFiles);
+      const imageFiles = getClipboardImageFiles(event.clipboardData);
+      if (!imageFiles.length) return;
+      event.preventDefault();
+      setPendingPastedPlaceFiles(imageFiles);
+      setError(null);
     };
-    document.addEventListener('paste', pasteIntoDraft);
-    return () => document.removeEventListener('paste', pasteIntoDraft);
-  }, [editorMode, isSaving, appendClipboardImages]);
+    document.addEventListener('paste', previewPastedImages);
+    return () => document.removeEventListener('paste', previewPastedImages);
+  }, [canManageSelectedPlace, editorMode, isSaving, placeDetailState]);
+
+  const startPlaceEdit = () => {
+    if (!selectedPlace || !canManageSelectedPlace || placeDetailState) return;
+    syncPlaceForm(selectedPlace);
+    setPlaceEditActive(true);
+  };
+
+  const cancelPlaceDraft = () => {
+    setPendingPastedPlaceFiles([]);
+    if (editorMode === 'create') {
+      dismissEditor(true);
+      return;
+    }
+    if (selectedPlace) syncPlaceForm(selectedPlace);
+    setPlaceEditActive(false);
+    setError(null);
+  };
+
+  const confirmPastedPlaceFiles = () => {
+    if (!pendingPastedPlaceFiles.length || placeDetailState) return;
+    if (editorMode === 'edit' && selectedPlace && !placeEditActive) {
+      syncPlaceForm(selectedPlace);
+      setPlaceEditActive(true);
+    }
+    setNewPlaceFiles((current) => [...current, ...pendingPastedPlaceFiles]);
+    setPendingPastedPlaceFiles([]);
+  };
+
+  const addFilesToPlaceDraft = (files: File[]) => {
+    if (!files.length || placeDetailState) return;
+    if (editorMode === 'edit' && selectedPlace && !placeEditActive) {
+      syncPlaceForm(selectedPlace);
+      setPlaceEditActive(true);
+    }
+    setNewPlaceFiles((current) => [...current, ...files]);
+    setError(null);
+  };
 
   const removePlacePhoto = (photoIndex: number) => {
     if (standaloneCoverUrl && photoIndex === 0) {
@@ -843,13 +1163,33 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   };
 
   const handlePlaceSubmit = async () => {
+    if (editorMode === 'create' && isCompactMap()) return;
+    if (isSaving) return;
+    const saveSession = editorSession.current;
+    const saveMode = editorMode;
+    const savePlaceId = selectedPlaceId;
     setIsSaving(true);
     setError(null);
 
     try {
       const uploadedFiles = await uploadImageFiles(newPlaceFiles, 'places');
+      if (uploadedFiles.length !== newPlaceFiles.length) {
+        throw new Error('선택한 사진을 모두 업로드하지 못했습니다. 사진 초안은 그대로 유지됩니다.');
+      }
+      if (saveSession !== editorSession.current) {
+        throw new Error('장소가 전환되어 저장을 중단했습니다. 원래 장소를 다시 열어 확인해 주세요.');
+      }
       const uploadedMediaIds = uploadedFiles.map((file) => file.id);
       const mergedPhotoMediaIds = [...placePhotoMediaIds, ...uploadedMediaIds];
+      if (uploadedFiles.length) {
+        setPlacePhotoMediaIds(mergedPhotoMediaIds);
+        setPlacePhotoUrls((current) => [
+          ...current.slice(0, placePhotoMediaIds.length),
+          ...uploadedFiles.map((file) => file.url),
+          ...current.slice(placePhotoMediaIds.length),
+        ]);
+        setNewPlaceFiles([]);
+      }
       const coverMediaId =
         placeCoverMediaId ??
         (!placeExternalCoverImageUrl ? mergedPhotoMediaIds[0] : null) ??
@@ -874,13 +1214,17 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       };
 
       const place =
-        editorMode === 'edit' && selectedPlaceId
-          ? await updateTravelPlace(selectedPlaceId, payload)
+        saveMode === 'edit' && savePlaceId
+          ? await updateTravelPlace(savePlaceId, payload)
           : await createTravelPlace(payload);
 
+      if (saveSession !== editorSession.current) return;
+
       syncPlacePhotos(place);
+      setSelectedPlaceDetail(place);
       setSelectedPlaceId(place.id);
       setEditorMode('edit');
+      setPlaceEditActive(false);
       setDraftPosition(null);
       setReviewFiles([]);
       setReviewForm(DEFAULT_REVIEW_FORM);
@@ -915,7 +1259,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
 
     try {
       await deleteTravelPlace(selectedPlaceId);
-      dismissEditor();
+      dismissEditor(true);
       await loadTravelData(null, selectedCourseId ?? undefined);
     } catch (deleteError) {
       setError(
@@ -1089,169 +1433,153 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   };
 
   const placeEditorPanel = (
-    <div className="space-y-3 pt-3">
-      {editorMode !== 'edit' || canManageSelectedPlace ? (
-      <fieldset className="space-y-3">
-      <PlacePhotoStrip
-        existingUrls={standaloneCoverUrl ? [standaloneCoverUrl, ...placePhotoUrls] : placePhotoUrls}
-        files={newPlaceFiles}
-        placeName={placeForm.name}
-        onFilesAdd={(files) => {
-          setNewPlaceFiles((current) => [...current, ...files]);
-          setError(null);
-        }}
-        onExistingRemove={removePlacePhoto}
-        onFileRemove={(fileIndex) => {
-          setNewPlaceFiles((current) => current.filter((_, index) => index !== fileIndex));
-        }}
-        onOpen={(images, index) => setPhotoViewer({
-          images,
-          index,
-          title: placeForm.name || '장소 사진',
-        })}
-        onPaste={editorMode === 'edit' && !isSaving ? (event) => appendClipboardImages(event, setNewPlaceFiles) : undefined}
-      />
-      <div>
-        <div className="grid grid-cols-2 gap-2.5">
-          <label className="col-span-2 text-sm text-white/75">
-            장소명
-            <input
-              className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-              value={placeForm.name}
-              onChange={(event) => setPlaceForm((prev) => ({ ...prev, name: event.target.value }))}
-            />
-          </label>
-
-          <label className="col-span-2 text-sm text-white/75">
-            카테고리
-            <select
-              className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-              value={placeForm.category}
-              onChange={(event) =>
-                setPlaceForm((prev) => ({
-                  ...prev,
-                  category: event.target.value as TravelPlaceCategory,
-                }))
-              }
-            >
-              {TRAVEL_PLACE_CATEGORIES.map((category) => (
-                <option key={category.value} value={category.value} className="bg-slate-950">
-                  {category.label}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="text-sm text-white/60">
-            기대도
-            <select
-              className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-              value={placeForm.expectation}
-              onChange={(event) => setPlaceForm((prev) => ({
-                ...prev,
-                expectation: event.target.value as TravelPlaceExpectation,
-              }))}
-            >
-              <option value="ordinary" className="bg-slate-950">평범</option>
-              <option value="confident" className="bg-slate-950">확신</option>
-            </select>
-          </label>
-
-          <label className="text-sm text-white/60">
-            공개 범위
-            <select
-              className="mt-1 w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-              value={placeForm.visibility}
-              onChange={(event) => setPlaceForm((prev) => ({
-                ...prev,
-                visibility: event.target.value as 'public' | 'private',
-              }))}
-            >
-              <option value="public" className="bg-slate-950">공개</option>
-              <option value="private" className="bg-slate-950">비공개</option>
-            </select>
-          </label>
-        </div>
-      </div>
-
-      <div className="grid gap-2.5">
-
-        <div className="text-sm text-white/60">
-          <label htmlFor="place-street-address">주소</label>
-          <div className="mt-1 flex items-center gap-1">
-            <input id="place-street-address" className="min-w-0 flex-1 rounded-md border border-white/10 bg-white/5 px-2 py-1 text-white"
-              value={placeForm.address}
-              onChange={(event) => { addressLookup.reset(); setPlaceForm((prev) => ({ ...prev, address: event.target.value })); }} />
-            {!placeForm.address.trim() && <button type="button" className="travel-icon" aria-label="좌표로 주소 찾기" title="좌표로 주소 찾기" disabled={addressLookup.status === 'loading'}
-              onClick={() => void addressLookup.lookup(Number(placeForm.latitude), Number(placeForm.longitude))}>
-              {addressLookup.status === 'loading' ? <LoaderCircle size={16} className="animate-spin" /> : <LocateFixed size={16} />}
-            </button>}
-          </div>
-          {addressLookup.status !== 'idle' && <small role="status" className="text-xs text-white/60">{{
-            loading: '주소 조회 중', found: '좌표 기준 주소', empty: '주소를 찾을 수 없습니다.', error: '주소 조회에 실패했습니다.',
-          }[addressLookup.status]}{addressLookup.status === 'found' &&
-            <> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a></>}</small>}
-        </div>
-
-        <label className="text-sm text-white/60">
-          운영시간
-          <textarea
-            className="mt-1 min-h-[64px] w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-            value={placeForm.openingHours}
-            onChange={(event) => setPlaceForm((prev) => ({ ...prev, openingHours: event.target.value }))}
-          />
-        </label>
-
-        <label className="text-sm text-white/60">
-          설명
-          <textarea
-            className="mt-1 min-h-[72px] w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-            value={placeForm.description}
-            onChange={(event) => setPlaceForm((prev) => ({ ...prev, description: event.target.value }))}
-          />
-        </label>
-
-        <label className="text-sm text-white/60">
-          특이사항
-          <textarea
-            className="mt-1 min-h-[72px] w-full rounded-xl border border-white/10 bg-white/5 px-3 py-2.5 text-white outline-none"
-            value={placeForm.specialNotes}
-            onChange={(event) => setPlaceForm((prev) => ({ ...prev, specialNotes: event.target.value }))}
-          />
-        </label>
-
-        <TagEditor key={placeFormVersion} tags={placeForm.tags} onChange={(tags) => setPlaceForm((prev) => ({ ...prev, tags }))} />
-      </div>
-
-      <div className="flex flex-wrap gap-2">
-        <Button onClick={() => void handlePlaceSubmit()} disabled={isSaving || addressLookup.status === 'loading'}>
-          {editorMode === 'edit' ? '장소 저장' : '장소 등록'}
-        </Button>
-      </div>
-      </fieldset>
-      ) : selectedPlace ? (
-        <div className="space-y-4">
-          <p className="text-sm text-white/65">{getPlaceOwner(selectedPlace)}</p>
-          {getPlaceImage(selectedPlace) ? (
-            <button
-              type="button"
-              className="aspect-video w-full rounded-2xl border border-white/10 bg-cover bg-center"
-              style={{ backgroundImage: `url(${getPlaceImage(selectedPlace)})` }}
-              onClick={() => setPhotoViewer({
-                images: getPlaceGalleryImages(selectedPlace),
-                index: 0,
-                title: selectedPlace.name,
+    <div className="place-detail-panel">
+      {editorMode === 'create' || (editorMode === 'edit' && placeEditActive && canManageSelectedPlace) ? (
+        <fieldset className="place-detail-form" disabled={isSaving}>
+          <div className="place-detail-media">
+            <PlacePhotoStrip
+              key={`${selectedPlaceId ?? 'new'}-draft`}
+              existingUrls={standaloneCoverUrl ? [standaloneCoverUrl, ...placePhotoUrls] : placePhotoUrls}
+              files={newPlaceFiles}
+              placeName={placeForm.name}
+              editable
+              disabled={isSaving}
+              onFilesAdd={addFilesToPlaceDraft}
+              onExistingRemove={removePlacePhoto}
+              onFileRemove={(fileIndex) => {
+                setNewPlaceFiles((current) => current.filter((_, index) => index !== fileIndex));
+              }}
+              onOpen={(images, index) => setPhotoViewer({
+                images,
+                index,
+                title: placeForm.name || '장소 사진',
               })}
-              aria-label={`${selectedPlace.name} 사진 크게 보기`}
             />
+          </div>
+
+          <div className="place-detail-form__fields">
+            <label className="is-wide">
+              <span>장소명</span>
+              <input aria-label="장소명" value={placeForm.name} onChange={(event) => setPlaceForm((prev) => ({ ...prev, name: event.target.value }))} />
+            </label>
+
+            <label className="is-wide">
+              <span>카테고리</span>
+              <select aria-label="카테고리" value={placeForm.category} onChange={(event) => setPlaceForm((prev) => ({ ...prev, category: event.target.value as TravelPlaceCategory }))}>
+                {TRAVEL_PLACE_CATEGORIES.map((category) => <option key={category.value} value={category.value}>{category.label}</option>)}
+              </select>
+            </label>
+
+            <div className="place-detail-bookmark-control">
+              <button
+                type="button"
+                className={placeForm.expectation === 'confident' ? 'is-active' : undefined}
+                aria-label="북마크"
+                title="북마크"
+                aria-pressed={placeForm.expectation === 'confident'}
+                onClick={() => setPlaceForm((prev) => ({
+                  ...prev,
+                  expectation: prev.expectation === 'confident' ? 'ordinary' : 'confident',
+                }))}
+              >
+                <Bookmark size={19} fill={placeForm.expectation === 'confident' ? 'currentColor' : 'none'} aria-hidden="true" />
+              </button>
+            </div>
+
+            <label>
+              <span>공개 범위</span>
+              <select aria-label="공개 범위" value={placeForm.visibility} onChange={(event) => setPlaceForm((prev) => ({ ...prev, visibility: event.target.value as TravelVisibility }))}>
+                <option value="public">공개</option>
+                <option value="private">비공개</option>
+              </select>
+            </label>
+
+            <div className="is-wide place-detail-address">
+              <label htmlFor="place-street-address">주소</label>
+              <div>
+                <input id="place-street-address" aria-label="주소" value={placeForm.address} onChange={(event) => { addressLookup.reset(); setPlaceForm((prev) => ({ ...prev, address: event.target.value })); }} />
+                {!placeForm.address.trim() ? (
+                  <button type="button" aria-label="좌표로 주소 찾기" title="좌표로 주소 찾기" disabled={addressLookup.status === 'loading'} onClick={() => void addressLookup.lookup(Number(placeForm.latitude), Number(placeForm.longitude))}>
+                    {addressLookup.status === 'loading' ? <LoaderCircle size={16} className="animate-spin" /> : <LocateFixed size={16} />}
+                  </button>
+                ) : null}
+              </div>
+              {addressLookup.status !== 'idle' ? <small role="status">{{ loading: '주소 조회 중', found: '좌표 기준 주소', empty: '주소를 찾을 수 없습니다.', error: '주소 조회에 실패했습니다.' }[addressLookup.status]}{addressLookup.status === 'found' ? <> · <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a></> : null}</small> : null}
+            </div>
+
+            <label className="is-wide">
+              <span>운영시간</span>
+              <textarea aria-label="운영시간" value={placeForm.openingHours} onChange={(event) => setPlaceForm((prev) => ({ ...prev, openingHours: event.target.value }))} />
+            </label>
+            <label className="is-wide">
+              <span>설명</span>
+              <textarea aria-label="설명" value={placeForm.description} onChange={(event) => setPlaceForm((prev) => ({ ...prev, description: event.target.value }))} />
+            </label>
+            <label className="is-wide">
+              <span>특이사항</span>
+              <textarea aria-label="특이사항" value={placeForm.specialNotes} onChange={(event) => setPlaceForm((prev) => ({ ...prev, specialNotes: event.target.value }))} />
+            </label>
+            <div className="is-wide">
+              <TagEditor key={placeFormVersion} tags={placeForm.tags} onChange={(tags) => setPlaceForm((prev) => ({ ...prev, tags }))} />
+            </div>
+          </div>
+
+          <div className="place-detail-actions">
+            <Button variant="secondary" onClick={cancelPlaceDraft} disabled={isSaving}>취소</Button>
+            <Button onClick={() => void handlePlaceSubmit()} disabled={isSaving || addressLookup.status === 'loading'}>
+              {editorMode === 'edit' ? '수정' : '저장'}
+            </Button>
+          </div>
+        </fieldset>
+      ) : selectedPlace ? (
+        <article className="place-detail-read">
+          <div className="place-detail-media">
+            <PlacePhotoStrip
+              key={`${selectedPlace.id}-read`}
+              existingUrls={getPlaceGalleryImages(selectedPlace)}
+              placeName={selectedPlace.name}
+              canAdd={canManageSelectedPlace && !placeDetailState}
+              disabled={isSaving}
+              onFilesAdd={addFilesToPlaceDraft}
+              onOpen={(images, index) => setPhotoViewer({ images, index, title: selectedPlace.name })}
+            />
+          </div>
+          {placeDetailState?.placeId === selectedPlace.id ? (
+            <div className={`place-detail-load-state is-${placeDetailState.status}`} role={placeDetailState.status === 'error' ? 'alert' : 'status'}>
+              <span>{placeDetailState.status === 'loading' ? '장소 상세 불러오는 중' : (placeDetailState.message || '장소 상세를 불러오지 못했습니다.')}</span>
+              {placeDetailState.status === 'error' ? (
+                <button type="button" onClick={() => void openEditEditor(selectedPlace.id)}>다시 시도</button>
+              ) : <LoaderCircle size={16} className="animate-spin" aria-hidden="true" />}
+            </div>
           ) : null}
-          <dl className="grid gap-3 text-sm">
-            <div><dt className="text-white/40">주소</dt><dd className="mt-1 text-white/75">{selectedPlace.address || '주소 없음'}</dd></div>
-            <div><dt className="text-white/40">설명</dt><dd className="mt-1 whitespace-pre-wrap text-white/75">{selectedPlace.description || '설명 없음'}</dd></div>
-            <div><dt className="text-white/40">운영시간</dt><dd className="mt-1 whitespace-pre-wrap text-white/75">{selectedPlace.openingHours || '정보 없음'}</dd></div>
-            <div><dt className="text-white/40">특이사항</dt><dd className="mt-1 whitespace-pre-wrap text-white/75">{selectedPlace.specialNotes || '정보 없음'}</dd></div>
-          </dl>
-        </div>
+          <div className="place-detail-read__content">
+            <div className="place-detail-title-row">
+              <h2>{selectedPlace.name}</h2>
+              {canManageSelectedPlace && !placeDetailState ? (
+                <button type="button" onClick={startPlaceEdit} aria-label="장소 수정" title="장소 수정">
+                  <Pencil size={17} aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
+            {getPlaceOwner(selectedPlace) !== '나' ? (
+              <p className="place-detail-owner"><UserRound size={14} aria-hidden="true" />{getPlaceOwner(selectedPlace)}</p>
+            ) : null}
+            <div className="place-detail-chips">
+              <span className="place-detail-bookmark-state" aria-label={selectedPlace.expectation === 'confident' ? '북마크됨' : '북마크 안 됨'} title="북마크">
+                <Bookmark size={15} fill={selectedPlace.expectation === 'confident' ? 'currentColor' : 'none'} aria-hidden="true" />
+              </span>
+              <span>{TRAVEL_PLACE_CATEGORIES.find((category) => category.value === selectedPlace.category)?.label ?? '기타'}</span>
+              <span>{selectedPlace.visibility === 'private' ? '비공개' : '공개'}</span>
+            </div>
+            <dl className="place-detail-facts">
+              <div><dt className="place-detail-sr-only">주소</dt><dd><MapPin size={18} aria-hidden="true" /><span>{selectedPlace.address || '주소 없음'}</span></dd></div>
+              <div><dt className="place-detail-sr-only">운영시간</dt><dd><Clock3 size={18} aria-hidden="true" /><span>{selectedPlace.openingHours || '정보 없음'}</span></dd></div>
+              <div><dt className="place-detail-sr-only">설명</dt><dd><FileText size={18} aria-hidden="true" /><span>{selectedPlace.description || '설명 없음'}</span></dd></div>
+              <div><dt className="place-detail-sr-only">특이사항</dt><dd><Sparkles size={18} aria-hidden="true" /><span>{selectedPlace.specialNotes || '정보 없음'}</span></dd></div>
+            </dl>
+            {selectedPlace.tags.length ? <div className="place-detail-tags">{selectedPlace.tags.map((tag) => <span key={tag}>#{tag}</span>)}</div> : null}
+          </div>
+        </article>
       ) : null}
 
       {editorMode === 'edit' && selectedPlace ? (
@@ -1420,7 +1748,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       ) : null}
 
       {editorMode === 'edit' && selectedPlace ? (
-        <div className="border-t border-white/10 pt-3">
+        <div className="place-detail-duplicate-cta border-t border-white/10 pt-3">
           <button
             type="button"
             className="flex w-full items-center justify-center gap-2 rounded-xl border border-white/12 bg-white/[0.035] px-3 py-2.5 text-sm font-medium text-white/65 transition hover:border-cyan-200/25 hover:bg-cyan-200/5 hover:text-cyan-50"
@@ -1538,54 +1866,37 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
   );
 
   const placeGallery = (
-    <aside className="travel-sidebar" aria-label="장소" hidden={!placesOpen}>
-      <div className="travel-sidebar-heading">
-        <MapPin size={17} className="travel-accent" />
-        <h1>장소</h1>
-        <button type="button" className="travel-icon travel-sidebar-collapse" aria-label="장소 목록 접기" title="장소 목록 접기" onClick={() => setPlacesOpen(false)}>
-          <PanelLeftClose size={17} />
-        </button>
-      </div>
-      <div className="travel-list-tabs" aria-label="검색 범위">
-        <button type="button" aria-pressed={listMode === 'saved'} onClick={() => selectListMode('saved')}><MapPin size={15} /> 저장한 장소</button>
-        <button type="button" aria-pressed={listMode === 'discover'} onClick={() => selectListMode('discover')}><Globe size={15} /> 새 장소 찾기</button>
-      </div>
-      {discovery.click && (
-        <div className="travel-region-heading">
-          <MapPinned size={17} aria-hidden="true" />
-          <div><small>{listMode === 'saved' ? '저장한 장소 · 선택 지역' : '지역 추천 · 리뷰 기준'}</small><strong>{discovery.region?.name || '선택한 지역'}</strong></div>
-          {listMode === 'discover' && <select className="travel-region-category" aria-label="추천 카테고리 필터" value={discovery.regionCategory}
-            onChange={(event) => discovery.changeRegionCategory(event.target.value as typeof discovery.regionCategory)}>
-            <option value="all">카테고리 전체</option>
+    <>
+      <div className="travel-map-filters" aria-label="지도 장소 필터">
+        <label className="travel-map-filter-field">
+          <Tags size={14} aria-hidden="true" />
+          <select aria-label="카테고리 필터" value={categoryFilter} onChange={(event) => changeCategoryFilter(event.target.value as CategoryFilter)}>
+            <option value="all">모든 종류</option>
             {TRAVEL_PLACE_CATEGORIES.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
-          </select>}
-          <button type="button" className="travel-icon" title="지역 선택 해제" aria-label="지역 선택 해제" onClick={() => { discovery.reset(); setPlacePage(1); }}><X size={16} /></button>
-        </div>
-      )}
-      {(listMode === 'saved' || !discovery.click) && (
-      <form className="travel-search" onSubmit={(event) => { event.preventDefault(); void (listMode === 'saved' ? handleLookup() : discovery.search(discoveryQuery)); }}>
-        <Search size={16} aria-hidden="true" />
-        {listMode === 'discover' && <select aria-label="장소 검색 출처" value={discovery.provider} onChange={(e) => discovery.changeProvider(e.target.value as DiscoveryProvider)}>
-          <option value="nol">NOL</option><option value="photon">OSM</option>
-        </select>}
-        <input
-          aria-label={listMode === 'saved' ? '저장한 장소 검색' : '지도 장소 검색'}
-          maxLength={listMode === 'discover' ? 120 : undefined}
-          placeholder={listMode === 'discover' ? '장소명 또는 주소' : canResolveMapLink ? '검색어, 좌표 또는 지도 링크' : '검색어 또는 좌표'}
-          value={listMode === 'saved' ? lookupQuery : discoveryQuery}
-          onChange={(event) => listMode === 'saved' ? setLookupQuery(event.target.value) : setDiscoveryQuery(event.target.value)}
-        />
-        <button type="submit" className="travel-icon" title="검색" aria-label="검색" disabled={listMode === 'saved' ? isResolving : discovery.busy || discoveryQuery.trim().length < 2}>
-          {((listMode === 'saved' && isResolving) || (listMode === 'discover' && discovery.busy)) ? <LoaderCircle size={16} className="animate-spin" /> : <ChevronRight size={18} />}
-        </button>
-      </form>)}
+          </select>
+        </label>
+        {listMode === 'saved' && <>
+          <button type="button" className="travel-map-filter-toggle" aria-pressed={favoritesOnly}
+            aria-label={favoritesOnly ? '북마크 필터 해제' : '북마크만 보기'}
+            title={favoritesOnly ? '북마크 필터 해제' : '북마크만 보기'}
+            onClick={() => { setFavoritesOnly((active) => !active); setPlacePage(1); }}>
+            <Bookmark size={15} fill={favoritesOnly ? 'currentColor' : 'none'} aria-hidden="true" />
+          </button>
+          <label className="travel-map-filter-field">
+            <MapPin size={14} aria-hidden="true" />
+            <select aria-label="방문 여부 필터" value={visitFilter} onChange={(event) => { setVisitFilter(event.target.value as VisitFilter); setPlacePage(1); }}>
+              <option value="all">방문 여부</option><option value="unvisited">미방문</option><option value="visited">방문</option>
+            </select>
+          </label>
+        </>}
+        {activeMapFilterCount > 0 && <button type="button" className="travel-filter-reset" onClick={resetMapFilters} title="필터 초기화" aria-label="필터 초기화">
+          <RotateCcw size={14} aria-hidden="true" />
+        </button>}
+      </div>
 
-      {user?.id && (
-        <RegionMemoControl key={user.id} accountSub={user.id}
-          triggerContainer={placesOpen ? null : mapActions}
-          region={regionMemoTarget(discovery.region)} />
-      )}
-
+      <section className={`travel-search-dock${placesOpen ? ' is-expanded' : ''}`} aria-label="장소 검색">
+        <div className="travel-search-dock__surface">
+          {resultsRequested && <div className="travel-search-results" hidden={!placesOpen}>
       {listMode === 'discover' && discovery.region && (
         <div className={`travel-region-snapshot${discovery.regionSnapshotStale ? ' is-stale' : ''}`}>
           <div className="travel-region-snapshot-status">
@@ -1596,31 +1907,23 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             {discovery.regionSnapshotStale && <span role="status">저장된 추천 목록입니다. 최신 갱신이 지연되고 있습니다.</span>}
           </div>
           <button type="button" className="travel-region-refresh" onClick={() => void discovery.refreshRegion()}
-            disabled={discovery.busy}>
-            {discovery.regionRefreshing ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} />}
-            추천 목록 새로고침
+            disabled={discovery.busy} title="추천 목록 새로고침" aria-label="추천 목록 새로고침">
+            {discovery.regionRefreshing ? <LoaderCircle size={14} className="animate-spin" /> : <RefreshCw size={14} aria-hidden="true" />}
           </button>
         </div>
       )}
 
       {listMode === 'saved' ? (
         <>
-          <div className="travel-filters">
-            <select aria-label="기대도 필터" value={expectationFilter} onChange={(event) => { setExpectationFilter(event.target.value as ExpectationFilter); setPlacePage(1); }}>
-              <option value="all">기대도 전체</option><option value="ordinary">평범</option><option value="confident">확신</option>
-            </select>
-            <select aria-label="방문 여부 필터" value={visitFilter} onChange={(event) => { setVisitFilter(event.target.value as VisitFilter); setPlacePage(1); }}>
-              <option value="all">방문 전체</option><option value="unvisited">미방문</option><option value="visited">방문</option>
-            </select>
-            <button type="button" className="travel-icon" aria-label="삭제된 장소" title="삭제된 장소" onClick={() => setDeletedPlacesOpen(true)}><ArchiveRestore size={16} /></button>
-          </div>
           {(ownerFilter || keywordFilter) && (
             <div className="travel-active-filters">
-              {ownerFilter && <button type="button" onClick={onClearOwnerFilter} aria-label="친구 필터 해제"><span>{ownerFilter.name || ownerFilter.loginId}</span><X size={13} /></button>}
+              {ownerFilter && <button type="button" onClick={onClearOwnerFilter} aria-label="친구 필터 해제"><span>{ownerFilter.displayName || ownerFilter.name || ownerFilter.loginId}</span><X size={13} /></button>}
               {keywordFilter && <button type="button" onClick={() => void clearKeywordFilter()} disabled={isResolving} aria-label="검색 필터 해제"><span>{keywordFilter}</span><X size={13} /></button>}
             </div>
           )}
-          <div className="travel-place-list" aria-label="저장한 장소 목록" aria-busy={savedListBusy}>
+          <div className="travel-result-carousel">
+            <button type="button" className="travel-result-scroll is-previous" aria-label="이전 장소 보기" disabled={!resultScroll.previous} onClick={() => scrollResults(-1)}><ChevronLeft size={18} /></button>
+          <div ref={resultTrackRef} className="travel-place-list travel-result-track" aria-label="저장한 장소 목록" aria-busy={savedListBusy}>
             {savedListBusy && <p className="travel-list-state" role="status">{resolvingBoundary ? '행정 경계 확인 중' : '저장한 장소를 불러오는 중'}</p>}
             {!savedListBusy && placeListState.status === 'error' && (
               <p className="travel-list-state travel-list-error" role="alert">
@@ -1634,8 +1937,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
               const selected = selectedPlaceId === place.id || selectedPlaceIds.includes(place.id);
               const category = TRAVEL_PLACE_CATEGORIES.find((item) => item.value === place.category)?.label;
               return (
-                <button type="button" key={place.id} onClick={() => handleMarkerClick(place.id)} className="travel-place-row" aria-pressed={selected}>
-                  {image ? <span className="travel-place-thumb" style={{ backgroundImage: `url(${image})` }} /> : <span className="travel-place-thumb"><MapPin size={18} /></span>}
+                <button type="button" key={place.id} data-place-id={place.id} onClick={() => handleSavedResultClick(place.id)} className="travel-place-row travel-result-card" aria-pressed={selected}>
+                  <span className={`travel-place-thumb travel-result-card__image${image ? '' : ' is-placeholder'}`} style={image ? { backgroundImage: `url(${image})` } : undefined}>
+                    {!image && <MapPin size={20} aria-hidden="true" />}
+                    {place.expectation === 'confident' && <Bookmark className="travel-result-card__favorite" size={15} fill="currentColor" aria-label="북마크" />}
+                  </span>
                   <span className="travel-place-meta">
                     <strong>{place.name}</strong>
                     <small>{[category, place.address || (place.ownerAccountId && place.ownerAccountId !== user?.id ? getPlaceOwner(place) : '')].filter(Boolean).join(' · ')}</small>
@@ -1645,6 +1951,8 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
               );
             })}
             {savedListReady && pagePlaces.length === 0 && <p className="travel-list-state">{discovery.region ? '이 행정구역에 조건에 맞는 저장 장소가 없습니다.' : hasPlaceFilters ? '검색 결과가 없습니다.' : '저장된 장소가 없습니다.'}</p>}
+          </div>
+            <button type="button" className="travel-result-scroll is-next" aria-label="다음 장소 보기" disabled={!resultScroll.next} onClick={() => scrollResults(1)}><ChevronRight size={18} /></button>
           </div>
           <div className="travel-pagination" aria-label="장소 목록 페이지">
             <span aria-live="polite">{savedListReady && `${savedRegionPlaces.length.toLocaleString()}곳`}</span>
@@ -1657,30 +1965,40 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         </>
       ) : (
         <>
-          <div ref={discoveryListRef} className="travel-place-list" aria-label={discovery.click ? '지역 추천 목록' : '지도 검색 결과'} aria-busy={discovery.busy}>
+          <div className="travel-result-carousel">
+            <button type="button" className="travel-result-scroll is-previous" aria-label="이전 장소 보기" disabled={!resultScroll.previous} onClick={() => scrollResults(-1)}><ChevronLeft size={18} /></button>
+          <div ref={resultTrackRef} className="travel-place-list travel-result-track" aria-label={discovery.click ? '지역 추천 목록' : '지도 검색 결과'} aria-busy={discovery.busy}>
             {discovery.click && discovery.busy && <p className="travel-region-loading" role="status"><LoaderCircle size={15} className="animate-spin" />{discovery.region ? '추천 장소 검색 중' : '행정 경계 확인 중'}</p>}
             {discovery.error && <p className="travel-list-state travel-list-error" role="alert">{discovery.error} {discovery.click && <button type="button" className="underline" onClick={() => void (discovery.regionRefreshFailed ? discovery.refreshRegion() : discovery.selectRegion(discovery.click!))}>다시 시도</button>}</p>}
-            {discovery.results && (discovery.region ? discovery.regionMapPlaces : discovery.results).length === 0 && (
+            {discovery.results && discoveryMapPlaces.length === 0 && (
               <p className="travel-list-state" role="status">{!discovery.region ? '검색 결과가 없습니다.'
                 : discovery.results.length ? '선택한 카테고리의 추천 장소가 없습니다.' : '이 구역의 추천 장소가 없습니다.'}</p>
             )}
-            {(discovery.region ? discovery.regionPlaces : discovery.results)?.map((result, index) => (
-              <button type="button" className="travel-place-row" key={result.id} aria-pressed={discovery.region ? discovery.regionSelectedPlaceId === result.id : undefined}
-                onClick={() => { if (discovery.region) discovery.showRegionPlace(result); openResolvedCreateEditor(result); }} aria-label={`${result.name} 등록`}>
-                <span className="travel-place-thumb travel-discovery-thumb">
-                  <MapPin size={18} aria-hidden="true" />
-                  {result.thumbnailUrl && (
-                    // The provider serves a pre-sized square image directly from its CDN.
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img key={result.thumbnailUrl} src={result.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
-                      onError={(event) => { event.currentTarget.hidden = true; }} />
-                  )}
-                  {discovery.region && <span className="travel-thumb-rank">{discovery.regionStart + index + 1}</span>}
-                </span>
-                <span className="travel-place-meta"><strong>{result.name}</strong><small>{[result.address || result.areaName, result.reviewCount && result.rating ? `★ ${result.rating.toFixed(1)} (${result.reviewCount})` : null].filter(Boolean).join(' · ')}</small></span>
-                <MapPinPlus className="travel-row-end" size={17} />
-              </button>
-            ))}
+            {discoveryPagePlaces.map((result, index) => {
+              const category = TRAVEL_PLACE_CATEGORIES.find((item) => item.value === mapPlaceCategory(result.primaryType))?.label;
+              return (
+                <button type="button" className="travel-place-row travel-result-card" data-place-id={result.id} key={result.id} aria-pressed={discovery.region ? discovery.regionSelectedPlaceId === result.id : undefined}
+                  onClick={() => { if (discovery.region) discovery.showRegionPlace(result); openResolvedCreateEditor(result); }} aria-label={`${result.name} ${compactMap ? '상세' : '등록'}`}>
+                  <span className="travel-place-thumb travel-discovery-thumb travel-result-card__image is-placeholder">
+                    <MapPin size={18} aria-hidden="true" />
+                    {result.thumbnailUrl && (
+                      // The provider serves a pre-sized square image directly from its CDN.
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img key={result.thumbnailUrl} src={result.thumbnailUrl} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer"
+                        onError={(event) => { event.currentTarget.hidden = true; }} />
+                    )}
+                    {discovery.region && <span className="travel-thumb-rank">{discovery.regionStart + index + 1}</span>}
+                  </span>
+                  <span className="travel-place-meta">
+                    <strong>{result.name}</strong>
+                    <small>{[category, result.areaName || result.address, result.reviewCount && result.rating ? `★ ${result.rating.toFixed(1)} (${result.reviewCount})` : null].filter(Boolean).join(' · ')}</small>
+                  </span>
+                  {!compactMap && <MapPinPlus className="travel-row-end" size={17} />}
+                </button>
+              );
+            })}
+          </div>
+            <button type="button" className="travel-result-scroll is-next" aria-label="다음 장소 보기" disabled={!resultScroll.next} onClick={() => scrollResults(1)}><ChevronRight size={18} /></button>
           </div>
           {discovery.region && discovery.regionPageCount > 1 && (
             <div className="travel-pagination" aria-label="지역 추천 페이지">
@@ -1692,15 +2010,45 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
               </div>
             </div>
           )}
-          <div className="travel-pagination travel-discovery-footer">{discovery.click || discovery.provider === 'nol'
-            ? <a href="https://nol.yanolja.com/" target="_blank" rel="noreferrer">{discovery.click ? 'NOL 장소 데이터' : 'NOL'}</a>
-            : <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>}
+          <div className="travel-pagination travel-discovery-footer">{!discovery.region && (discovery.provider === 'nol'
+            ? <a href="https://nol.yanolja.com/" target="_blank" rel="noreferrer">NOL</a>
+            : <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>)}
             {discovery.region && <a className="travel-region-credit" href={discovery.region.license.url} target="_blank" rel="noreferrer" title={discovery.region.license.name}>{discovery.region.attribution}</a>}
             {discovery.nextPage?.query === discoveryQuery.trim() && <Button size="sm" variant="secondary" onClick={() => void discovery.loadMore()} disabled={discovery.busy}>더 보기</Button>}
           </div>
         </>
       )}
-    </aside>
+          </div>}
+
+          <div className="travel-search-dock__controls">
+            <div className="travel-search-dock__modes" aria-label="검색 범위">
+              <button type="button" aria-label="저장한 장소" title="저장한 장소" aria-pressed={listMode === 'saved'} onClick={() => selectListMode('saved')}><MapPin size={15} /><span>저장한 장소</span></button>
+              <button type="button" aria-label="새 장소 찾기" title="새 장소 찾기" aria-pressed={listMode === 'discover'} onClick={() => selectListMode('discover')}><Globe size={15} /><span>새 장소 찾기</span></button>
+            </div>
+            <form className="travel-search" onSubmit={(event) => { event.preventDefault(); if (listMode === 'saved') void handleLookup(); else handleDiscoverySearch(); }}>
+              <Search size={16} aria-hidden="true" />
+              {listMode === 'discover' && <select aria-label="장소 검색 출처" value={discovery.provider} onChange={(event) => discovery.changeProvider(event.target.value as DiscoveryProvider)}>
+                <option value="nol">NOL</option><option value="photon">OSM</option>
+              </select>}
+              <input
+                aria-label={listMode === 'saved' ? '저장한 장소 검색' : '지도 장소 검색'}
+                maxLength={listMode === 'discover' ? 120 : undefined}
+                placeholder={listMode === 'discover' ? '장소명 또는 주소' : canResolveMapLink ? '검색어, 좌표 또는 지도 링크' : '검색어 또는 좌표'}
+                value={listMode === 'saved' ? lookupQuery : discoveryQuery}
+                onChange={(event) => listMode === 'saved' ? setLookupQuery(event.target.value) : setDiscoveryQuery(event.target.value)}
+                onFocus={handleSearchFocus}
+              />
+              <button type="submit" className="travel-icon" title="검색" aria-label="검색" disabled={listMode === 'saved' ? isResolving : discovery.busy || discoveryQuery.trim().length < 2}>
+                {((listMode === 'saved' && isResolving) || (listMode === 'discover' && discovery.busy)) ? <LoaderCircle size={16} className="animate-spin" /> : <ChevronRight size={18} />}
+              </button>
+            </form>
+            {resultsRequested && <button type="button" className="travel-icon travel-search-dock__expand"
+              title={placesOpen ? '결과 접기' : '결과 펼치기'} aria-label={placesOpen ? '검색 결과 접기' : '검색 결과 펼치기'}
+              onClick={() => setPlacesOpen((open) => !open)}>{placesOpen ? <ChevronDown size={17} /> : <ChevronUp size={17} />}</button>}
+          </div>
+        </div>
+      </section>
+    </>
   );
 
   const footerCourses = (
@@ -1795,10 +2143,11 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
       </div>
   );
 
+  const showDetail = Boolean(previewPlace || (editorMode && (!compactMap || editorMode !== 'create')));
   return (
-    <div className={`travel-workspace${placesOpen ? '' : ' is-sidebar-hidden'}${editorMode ? ' has-editor' : ''}`}>
+    <div ref={workspaceRef} className={`travel-workspace${compactMap ? ' is-compact' : ''}${placesOpen || showDetail ? ' is-sheet-open' : ''}${showDetail ? ' has-editor' : ''}`}>
       {placeGallery}
-      <main className="travel-map-pane" aria-label="여행 지도">
+      <section className="travel-map-pane" aria-label="여행 지도">
         <TravelMapBoard
           places={displayedPlaces}
           center={center}
@@ -1806,7 +2155,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           selectedPlaceId={selectedPlaceId}
           selectedPlaceIds={selectedPlaceIds}
           draftPosition={draftPosition}
-          picking={picking}
+          picking={picking && !compactMap}
           boundaries={boundaries}
           airportLayer={airportLayer}
           onAirportError={() => setError('공항 정보를 불러오지 못했습니다. 공항 표시를 다시 켜 주세요.')}
@@ -1816,19 +2165,17 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
             ? (coords, zoom, bounds) => { void discovery.selectRegion({ ...coords, zoom, bounds, followViewport: true }); }
             : undefined}
           regionGeometry={discovery.region?.geometry ?? null}
-          regionPlaces={listMode === 'discover' ? discovery.regionMapPlaces : EMPTY_REGION_PLACES}
+          regionPlaces={listMode === 'discover' ? discoveryMapPlaces : EMPTY_REGION_PLACES}
           onRegionPlacePick={(place) => {
+            setResultsRequested(true);
             setPlacesOpen(true);
             discovery.showRegionPlace(place);
             openResolvedCreateEditor(place);
             requestAnimationFrame(() => {
-              const list = discoveryListRef.current;
+              const list = resultTrackRef.current;
               const row = list?.querySelector('[aria-pressed="true"]');
               if (!list || !row) return;
-              const bounds = list.getBoundingClientRect();
-              const target = row.getBoundingClientRect();
-              if (target.top < bounds.top) list.scrollTop += target.top - bounds.top;
-              else if (target.bottom > bounds.bottom) list.scrollTop += target.bottom - bounds.bottom;
+              row.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'center' });
             });
           }}
           markerMode={markerMode}
@@ -1838,48 +2185,58 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
           onMapPick={handleMapPick}
           onPoiPick={listMode === 'discover' && placesOpen && !discovery.click ? openResolvedCreateEditor : undefined}
           readBoundsRef={readBoundsRef}
+          navigationRef={navigationRef}
         />
-        <div className="travel-map-actions" ref={setMapActions}>
-          {!placesOpen && <button type="button" className="travel-icon" title="장소 목록 펼치기" aria-label="장소 목록 펼치기" onClick={() => setPlacesOpen(true)}><PanelLeftOpen size={17} /></button>}
-          <button type="button" className="travel-icon" title="이 지역 검색" aria-label="이 지역 검색" disabled={isLoading || isResolving || placeListState.status === 'loading'} onClick={handleRefreshPlaces}>
-            {isLoading || placeListState.status === 'loading' ? <LoaderCircle size={17} className="animate-spin" /> : <Scan size={17} />}
-          </button>
-          <button type="button" className="travel-icon" title="행정 경계" aria-label="행정 경계" aria-pressed={boundaries} onClick={() => setBoundaries((enabled) => !enabled)}><Layers2 size={17} /></button>
-          <button type="button" className="travel-icon" title="공항 표시" aria-label="공항 표시" aria-pressed={airportLayer} onClick={() => setAirportLayer((enabled) => !enabled)}><Plane size={17} /></button>
-          <button
-            type="button"
-            className="travel-icon"
-            aria-label="장소 마커 종류 표시"
-            aria-pressed={markerMode === 'category'}
-            title={markerMode === 'category' ? '썸네일 마커로 전환' : '장소 종류별 마커로 전환'}
-            onClick={() => setMarkerMode((mode) => mode === 'thumbnail' ? 'category' : 'thumbnail')}
-          >
-            {markerMode === 'category' ? <Tags size={17} /> : <ImageIcon size={17} />}
-          </button>
-          <button type="button" className="travel-map-style" aria-label="대체 지도" title={alternativeMap ? '기본 지도로 전환' : '대체 지도로 전환'} aria-pressed={alternativeMap} onClick={() => setAlternativeMap((enabled) => !enabled)}>
-            {alternativeMap ? '대체 지도' : '기본 지도'}
-          </button>
-          <button type="button" className="travel-icon travel-add" title="지도에서 위치 선택" aria-label="지도에서 위치 선택" aria-pressed={picking} onClick={() => { setRegionPicking(false); setPicking((enabled) => !enabled); }}>
-            {picking ? <X size={18} /> : <MapPinPlus size={18} />}
-          </button>
-          <button type="button" className="travel-region-pick" title="지역 추천 (⌘ 또는 Ctrl + 클릭)" aria-label="지도에서 추천 지역 선택" aria-pressed={regionPicking} onClick={() => { setPicking(false); setRegionPicking((enabled) => !enabled); }}>
-            <MapPinned size={15} /> <span>{regionPicking ? '선택 취소' : '지역 추천'}</span>
-          </button>
-        </div>
-        {picking && <div role="status" className="travel-pick-status"><MapPin size={14} /> 위치 선택</div>}
         {error && <div role="alert" className="travel-map-error"><span>{error}</span><button type="button" className="travel-icon" aria-label="오류 닫기" onClick={() => setError(null)}><X size={16} /></button></div>}
         {COURSES_ENABLED && topPanelMode === 'export' && exportPanel}
         {COURSES_ENABLED && topPanelMode === 'import' && importPanel}
-      </main>
+      </section>
 
-      {editorMode && (
-        <aside className="travel-editor" ref={editorRef} tabIndex={-1} aria-label={editorMode === 'create' ? '새 장소' : '장소 상세'}>
+      <nav className="map-remote" aria-label="지도 리모컨">
+        {discovery.region && (
+          <div className="map-region-name">
+            <strong title={discovery.region.name}>{discovery.region.name}</strong>
+            <button type="button" aria-label="지역 선택 해제" title="지역 선택 해제"
+              onClick={() => { discovery.reset(); setPlacePage(1); }}><X size={14} /></button>
+          </div>
+        )}
+        <div className="map-tool-group">
+          <MapTool label="현재 위치" onClick={() => navigationRef.current?.locate()}><Navigation2 size={19} /></MapTool>
+          <MapTool label="지도 확대" onClick={() => navigationRef.current?.zoom(1)}><Plus size={20} /></MapTool>
+          <MapTool label="지도 축소" onClick={() => navigationRef.current?.zoom(-1)}><Minus size={20} /></MapTool>
+        </div>
+        <div className="map-tool-group">
+          {!compactMap && <MapTool label="지도에서 위치 선택" aria-pressed={picking} onClick={() => { setRegionPicking(false); setPicking(!picking); }}><MapPinPlus size={19} /></MapTool>}
+          <MapTool label="지도에서 추천 지역 선택" aria-pressed={regionPicking} onClick={() => { setPicking(false); setRegionPicking(!regionPicking); }}><MapPinned size={19} /></MapTool>
+          {user?.id && <RegionMemoControl key={user.id} accountSub={user.id} region={regionMemoTarget(discovery.region)} />}
+          <MapTool label="친구 열기" onClick={onFriendsClick}><Users size={19} /></MapTool>
+        </div>
+        <MapOptions>
+          <MapTool label="이 지역 검색" disabled={isLoading || isResolving || placeListState.status === 'loading'} onClick={() => handleRefreshPlaces('viewport')}><Scan size={18} /></MapTool>
+          <MapTool label="행정 경계" aria-pressed={boundaries} onClick={() => setBoundaries(!boundaries)}><Layers2 size={18} /></MapTool>
+          <MapTool label="공항 표시" aria-pressed={airportLayer} onClick={() => setAirportLayer(!airportLayer)}><Plane size={18} /></MapTool>
+          <MapTool label="장소 마커 종류 표시" aria-pressed={markerMode === 'category'} onClick={() => setMarkerMode(markerMode === 'thumbnail' ? 'category' : 'thumbnail')}>{markerMode === 'category' ? <Tags size={18} /> : <ImageIcon size={18} />}</MapTool>
+          <MapTool label="대체 지도" aria-pressed={alternativeMap} onClick={() => setAlternativeMap(!alternativeMap)}><MapGlyph size={18} /></MapTool>
+          <MapTool label="북쪽 정렬" onClick={() => navigationRef.current?.north()}><Compass size={18} /></MapTool>
+          <MapTool label="삭제된 장소" onClick={() => setDeletedPlacesOpen(true)}><ArchiveRestore size={18} /></MapTool>
+          <MapTool label="로그아웃" onClick={onLogout}><LogOut size={18} /></MapTool>
+        </MapOptions>
+      </nav>
+
+      {previewPlace && <CandidatePreview key={`${previewPlace.latitude}:${previewPlace.longitude}:${previewPlace.name}`}
+        place={previewPlace} saving={isSaving} saveError={quickSaveError} onSave={visibility => void saveCandidate(visibility)} onBack={() => dismissEditor(true)}
+        onPhoto={(images, index) => setPhotoViewer({ images, index, title: previewPlace.name })} />}
+      {showDetail && !previewPlace && editorMode && (
+        <aside className="travel-editor place-detail-drawer" ref={editorRef} tabIndex={-1} aria-label={editorMode === 'create' ? '새 장소' : '장소 상세'}>
           <div className="travel-editor-heading">
-            <h2>{editorMode === 'create' ? '새 장소' : selectedPlace?.name || '장소 상세'}</h2>
+            <h2>{editorMode === 'create' ? '새 장소' : placeEditActive ? '장소 수정' : '장소 상세'}</h2>
             {editorMode === 'edit' && selectedPlaceId && canManageSelectedPlace && (
-              <button type="button" className="travel-icon" aria-label="장소 삭제" title="장소 삭제" onClick={() => void handleDeletePlace()} disabled={isSaving}><Trash2 size={16} /></button>
+              <button type="button" className="place-detail-heading-action is-danger" aria-label="장소 삭제" title="장소 삭제" onClick={() => void handleDeletePlace()} disabled={isSaving || Boolean(placeDetailState)}><Trash2 size={17} /></button>
             )}
-            <button type="button" className="travel-icon" aria-label="장소 상세 닫기" title="닫기" onClick={dismissEditor}><X size={18} /></button>
+            <button type="button" className="place-detail-heading-action place-detail-close-desktop" aria-label="장소 상세 닫기" title="닫기" onClick={() => dismissEditor()}><X size={19} /></button>
+            {editorMode === 'edit' ? (
+              <button type="button" className="place-detail-heading-action place-detail-back-mobile" aria-label="장소 상세 뒤로" title="뒤로" onClick={() => dismissEditor()}><ChevronLeft size={20} /></button>
+            ) : null}
           </div>
           <div className="travel-editor-body">{placeEditorPanel}</div>
         </aside>
@@ -1899,6 +2256,14 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         />
       ) : null}
 
+      {pendingPastedPlaceFiles.length ? (
+        <PastedImageConfirmModal
+          files={pendingPastedPlaceFiles}
+          onConfirm={confirmPastedPlaceFiles}
+          onCancel={() => setPendingPastedPlaceFiles([])}
+        />
+      ) : null}
+
       {deletedPlacesOpen ? (
         <DeletedPlacesModal
           onClose={() => setDeletedPlacesOpen(false)}
@@ -1906,7 +2271,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter }: TravelPlanner
         />
       ) : null}
 
-      {duplicatePrompt ? (
+      {duplicatePrompt && !compactMap ? (
         <div
           className="fixed inset-0 z-[160] grid place-items-center bg-black/72 p-4 backdrop-blur-sm"
           role="dialog"
