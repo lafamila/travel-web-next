@@ -314,7 +314,10 @@ export function createPlaceMarkerElement(options: PlaceMarkerOptions): HTMLButto
     card.append(label);
   } else {
     card.append(buildMarkerContext(options, showCategory));
-    const updateContextPlacement = () => {
+    const updateContextPlacement = (event: Event) => {
+      const supportsHoverPreview = window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+      if (event.type === 'pointerenter' && !supportsHoverPreview) return;
+      if (event.type === 'focus' && !root.matches(':focus-visible')) return;
       card.querySelectorAll<HTMLImageElement>('img[data-src]').forEach((image) => {
         const source = image.dataset.src;
         if (!source) return;

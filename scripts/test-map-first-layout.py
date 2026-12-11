@@ -324,7 +324,7 @@ def test_desktop_place_bookmark_control_replaces_expectation_labels() -> None:
     run_browser(verify)
 
 
-def test_mobile_initial_view_uses_current_location_at_close_zoom() -> None:
+def test_mobile_location_updates_preserve_zoom_until_explicit_locate() -> None:
     def verify(page: Page, _fixture: LayoutFixture) -> None:
         expect(page.locator(".maplibregl-canvas")).to_be_visible(timeout=20_000)
         page.wait_for_function("""([latitude, longitude]) => {
@@ -337,7 +337,7 @@ def test_mobile_initial_view_uses_current_location_at_close_zoom() -> None:
               const map = hook.memoizedState?.current;
               if (map?.getCenter && map.getCanvas() === canvas) {
                 const center = map.getCenter();
-                return map.getZoom() >= 21.5
+                return Math.abs(map.getZoom() - 14) < 0.2
                   && Math.abs(center.lat - latitude) < 0.01
                   && Math.abs(center.lng - longitude) < 0.01;
               }
@@ -345,8 +345,75 @@ def test_mobile_initial_view_uses_current_location_at_close_zoom() -> None:
           }
           return false;
         }""", arg=[MOBILE_LOCATION["latitude"], MOBILE_LOCATION["longitude"]], timeout=20_000)
+        expect(page.locator(".maplibregl-user-location-dot")).to_be_visible()
+
+        page.get_by_role("button", name="지도 확대").click()
+        page.wait_for_timeout(300)
+        manual_zoom = map_view(page)["zoom"]
+        assert abs(manual_zoom - 15) < 0.2, manual_zoom
+
+        locations = [
+            {"latitude": 35.1812, "longitude": 129.0781},
+            {"latitude": 35.1834, "longitude": 129.0817},
+        ]
+        for location in locations:
+            page.context.set_geolocation(location)
+            page.wait_for_function("""([latitude, longitude, zoom]) => {
+              const element = document.querySelector('.travel-map');
+              const canvas = document.querySelector('.maplibregl-canvas');
+              const fiber = Object.keys(element).find(key => key.startsWith('__reactFiber$'));
+              for (let node = element[fiber]; node; node = node.return) {
+                for (let hook = node.memoizedState; hook; hook = hook.next) {
+                  const map = hook.memoizedState?.current;
+                  if (map?.getCenter && map.getCanvas() === canvas) {
+                    const center = map.getCenter();
+                    return Math.abs(map.getZoom() - zoom) < 0.2
+                      && Math.abs(center.lat - latitude) < 0.01
+                      && Math.abs(center.lng - longitude) < 0.01;
+                  }
+                }
+              }
+              return false;
+            }""", arg=[location["latitude"], location["longitude"], manual_zoom], timeout=20_000)
+
+        page.get_by_role("button", name="현재 위치").click()
+        page.wait_for_function("""() => {
+          const element = document.querySelector('.travel-map');
+          const canvas = document.querySelector('.maplibregl-canvas');
+          const fiber = Object.keys(element).find(key => key.startsWith('__reactFiber$'));
+          for (let node = element[fiber]; node; node = node.return) {
+            for (let hook = node.memoizedState; hook; hook = hook.next) {
+              const map = hook.memoizedState?.current;
+              if (map?.getZoom && map.getCanvas() === canvas) return Math.abs(map.getZoom() - 14) < 0.2;
+            }
+          }
+          return false;
+        }""", timeout=20_000)
         view = map_view(page)
-        assert view["zoom"] <= 22.1, view
+        assert abs(view["latitude"] - locations[-1]["latitude"]) < 0.01, view
+        assert abs(view["longitude"] - locations[-1]["longitude"]) < 0.01, view
+        expect(page.locator(".maplibregl-user-location-dot")).to_be_visible()
+
+        post_locate = {"latitude": 35.1851, "longitude": 129.0842}
+        page.context.set_geolocation(post_locate)
+        page.wait_for_function("""([latitude, longitude]) => {
+          const element = document.querySelector('.travel-map');
+          const canvas = document.querySelector('.maplibregl-canvas');
+          const fiber = Object.keys(element).find(key => key.startsWith('__reactFiber$'));
+          for (let node = element[fiber]; node; node = node.return) {
+            for (let hook = node.memoizedState; hook; hook = hook.next) {
+              const map = hook.memoizedState?.current;
+              if (map?.getCenter && map.getCanvas() === canvas) {
+                const center = map.getCenter();
+                return Math.abs(map.getZoom() - 14) < 0.2
+                  && Math.abs(center.lat - latitude) < 0.01
+                  && Math.abs(center.lng - longitude) < 0.01;
+              }
+            }
+          }
+          return false;
+        }""", arg=[post_locate["latitude"], post_locate["longitude"]], timeout=20_000)
+        expect(page.locator(".maplibregl-user-location-dot")).to_be_visible()
 
     run_mobile_browser(verify)
 
@@ -533,7 +600,7 @@ if __name__ == "__main__":
     test_search_and_carousel_center_in_space_left_of_place_drawer()
     test_desktop_bookmark_filter_is_icon_only_and_filters_saved_places()
     test_desktop_place_bookmark_control_replaces_expectation_labels()
-    test_mobile_initial_view_uses_current_location_at_close_zoom()
+    test_mobile_location_updates_preserve_zoom_until_explicit_locate()
     test_mobile_search_focus_uses_bottom_half_vertical_results()
     test_mobile_place_back_restores_query_and_result_scroll()
     test_mobile_unregistered_discovery_requires_explicit_save_and_posts_once()

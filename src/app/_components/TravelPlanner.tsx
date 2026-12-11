@@ -896,7 +896,6 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
     if (!compactMap || placesOpen) return;
     setResultsRequested(true);
     setPlacesOpen(true);
-    navigationRef.current?.zoomForMobileSearch();
   };
 
   const updateResultScroll = useCallback(() => {
@@ -2129,6 +2128,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
             : undefined}
           regionGeometry={discovery.region?.geometry ?? null}
           regionPlaces={listMode === 'discover' ? discoveryMapPlaces : EMPTY_REGION_PLACES}
+          regionSelectedPlaceId={discovery.regionSelectedPlaceId}
           onRegionPlacePick={(place) => {
             setResultsRequested(true);
             setPlacesOpen(true);

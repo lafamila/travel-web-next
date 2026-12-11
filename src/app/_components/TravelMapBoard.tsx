@@ -14,7 +14,7 @@ import type { TravelDiscoveredPlace, TravelPlaceInterface } from '@/lib/types';
 import { createAirportOverlay } from '@/lib/mapAirports';
 import { localizeAreaLabels, setKoreanAreaLabels } from '@/lib/mapAreaLabels';
 import { applyNightPalette } from '@/lib/mapNightPalette';
-import { isCompactMap, MAP_MAX_ZOOM } from '@/lib/mapViewport';
+import { isCompactMap, MAP_MAX_ZOOM, MOBILE_NEIGHBORHOOD_ZOOM } from '@/lib/mapViewport';
 import { selectionAdminLevel, type RegionSelectionMode } from '@/lib/mapAdminSelection';
 import {
   buildMarkerOffsets,
@@ -60,7 +60,6 @@ interface RegionViewport {
 export type { PlaceMarkerMode } from '@/lib/mapPlaceMarker';
 
 export interface MapNavigation {
-  zoomForMobileSearch: () => void;
   zoom: (direction: 1 | -1) => void;
   locate: () => void;
   north: () => void;
@@ -82,6 +81,7 @@ interface TravelMapBoardProps {
   onRegionViewportChange?: RegionViewportCallback;
   regionGeometry: GeoJSON.Polygon | GeoJSON.MultiPolygon | null;
   regionPlaces: TravelDiscoveredPlace[];
+  regionSelectedPlaceId: string | null;
   onRegionPlacePick: (place: TravelDiscoveredPlace) => void;
   boundaries: boolean;
   airportLayer: boolean;
@@ -211,6 +211,7 @@ export function TravelMapBoard({
   onRegionViewportChange,
   regionGeometry,
   regionPlaces,
+  regionSelectedPlaceId,
   onRegionPlacePick,
   boundaries,
   airportLayer,
@@ -225,14 +226,38 @@ export function TravelMapBoard({
   const initialCenterRef = useRef(center);
   const mapRef = useRef<MapLibreMap | null>(null);
   const locationRef = useRef<GeolocateControl | null>(null);
+  const latestLocationRef = useRef<FloatingPanelAnchor | null>(null);
   useImperativeHandle(readBoundsRef, () => () => mapRef.current ? regionViewport(mapRef.current).bounds : undefined, []);
   useImperativeHandle(navigationRef, () => ({
-    zoomForMobileSearch() {
-      const map = mapRef.current;
-      if (map && isCompactMap()) map.zoomTo(map.getMaxZoom(), { duration: 180 });
-    },
     zoom(direction) { if (direction === 1) mapRef.current?.zoomIn(); else mapRef.current?.zoomOut(); },
-    locate() { locationRef.current?.trigger(); },
+    locate() {
+      const map = mapRef.current;
+      const geolocateControl = locationRef.current;
+      if (!map || !geolocateControl) return;
+      if (!isCompactMap()) {
+        geolocateControl.options.fitBoundsOptions = { maxZoom: 16 };
+        geolocateControl.trigger();
+        return;
+      }
+
+      geolocateControl.options.fitBoundsOptions = {
+        ...geolocateControl.options.fitBoundsOptions,
+        zoom: MOBILE_NEIGHBORHOOD_ZOOM,
+        maxZoom: MOBILE_NEIGHBORHOOD_ZOOM,
+        linear: true,
+        duration: 180,
+      };
+      const latestLocation = latestLocationRef.current;
+      if (latestLocation) {
+        map.easeTo({
+          center: [latestLocation.longitude, latestLocation.latitude],
+          zoom: MOBILE_NEIGHBORHOOD_ZOOM,
+          duration: 180,
+        });
+      } else if (!geolocationTriggeredRef.current && geolocateControl.trigger()) {
+        geolocationTriggeredRef.current = true;
+      }
+    },
     north() { mapRef.current?.resetNorth(); },
   }), []);
   const airportOverlayRef = useRef<ReturnType<typeof createAirportOverlay> | null>(null);
@@ -453,7 +478,7 @@ export function TravelMapBoard({
         initialCenterRef.current.longitude,
         initialCenterRef.current.latitude,
       ],
-      zoom: isCompactMap() ? MAP_MAX_ZOOM : 13,
+      zoom: isCompactMap() ? MOBILE_NEIGHBORHOOD_ZOOM : 13,
       maxZoom: MAP_MAX_ZOOM,
       pitch: 0,
       // MapLibre still clamps to the WebGL drawing buffer limit on smaller GPUs.
@@ -463,12 +488,39 @@ export function TravelMapBoard({
     });
     const geolocateControl = new GeolocateControl({
       positionOptions: { enableHighAccuracy: true },
-      fitBoundsOptions: isCompactMap() ? { zoom: MAP_MAX_ZOOM, maxZoom: MAP_MAX_ZOOM } : { maxZoom: 16 },
+      fitBoundsOptions: isCompactMap()
+        ? { zoom: MOBILE_NEIGHBORHOOD_ZOOM, maxZoom: MOBILE_NEIGHBORHOOD_ZOOM, linear: true, duration: 180 }
+        : { maxZoom: 16 },
       trackUserLocation: true,
       showAccuracyCircle: true,
       showUserLocation: true,
     });
     map.addControl(geolocateControl, 'bottom-right');
+    const preserveCompactLocationZoom = () => {
+      if (!isCompactMap()) return;
+      const zoom = map.getZoom();
+      // A GPS sample can arrive between two frames of a pinch. Don't reuse
+      // the zoom from the start of the gesture or animate toward an older fix.
+      Object.assign(geolocateControl.options.fitBoundsOptions ??= {}, {
+        zoom, maxZoom: zoom, linear: true, duration: 0,
+      });
+    };
+    const rememberLocation = (position: GeolocationPosition) => {
+      latestLocationRef.current = {
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+      };
+    };
+    geolocateControl.on('geolocate', rememberLocation);
+    const allowLocationRetry = (error: GeolocationPositionError) => {
+      if (error.code === 1) {
+        // The browser stopped this watch. A later explicit locate can ask again.
+        latestLocationRef.current = null;
+        geolocationTriggeredRef.current = false;
+      }
+    };
+    geolocateControl.on('error', allowLocationRetry);
+    map.on('zoom', preserveCompactLocationZoom);
     locationRef.current = geolocateControl;
     mapRef.current = map;
     const canvas = map.getCanvas();
@@ -506,6 +558,15 @@ export function TravelMapBoard({
       resetRegionViewportTracking(map);
     });
     let locationTimer: number | undefined;
+    let locationAttempts = 0;
+    const startLocationWatch = () => {
+      if (geolocationTriggeredRef.current) return;
+      if (geolocateControl.trigger()) {
+        geolocationTriggeredRef.current = true;
+        return;
+      }
+      if (++locationAttempts < 20) locationTimer = window.setTimeout(startLocationWatch, 50);
+    };
     let dragResetTimer: number | undefined;
     const isMapTarget = (target: EventTarget | null) =>
       target instanceof Node && map.getContainer().contains(target);
@@ -542,13 +603,10 @@ export function TravelMapBoard({
     map.on('load', () => {
       setMapReady(true);
       resetRegionViewportTracking(map);
-      if (!geolocationTriggeredRef.current) {
-        geolocationTriggeredRef.current = true;
-        locationTimer = window.setTimeout(() => {
-          resetRegionViewportTracking(map);
-          geolocateControl.trigger();
-        }, 0);
-      }
+      locationTimer = window.setTimeout(() => {
+        resetRegionViewportTracking(map);
+        startLocationWatch();
+      }, 0);
     });
     map.on('click', (event: MapMouseEvent) => {
       if (suppressClickRef.current) return;
@@ -633,6 +691,9 @@ export function TravelMapBoard({
       window.removeEventListener('keydown', handleSupersedingInput, true);
       canvas.removeEventListener('keydown', handleCanvasKeyDown);
       canvas.removeEventListener('contextmenu', handleCanvasContextMenu);
+      geolocateControl.off('geolocate', rememberLocation);
+      geolocateControl.off('error', allowLocationRetry);
+      map.off('zoom', preserveCompactLocationZoom);
       resizeObserver.disconnect();
       if (resizeFrame !== null) {
         window.cancelAnimationFrame(resizeFrame);
@@ -645,6 +706,7 @@ export function TravelMapBoard({
       airportOverlay.dispose();
       airportOverlayRef.current = null;
       map.remove();
+      latestLocationRef.current = null;
       locationRef.current = null;
       mapRef.current = null;
     };
@@ -663,8 +725,8 @@ export function TravelMapBoard({
 
   useEffect(() => {
     if (!mapReady) return;
-    regionOverlayRef.current?.setData(regionGeometry, regionPlaces, markerMode);
-  }, [mapReady, markerMode, regionGeometry, regionPlaces]);
+    regionOverlayRef.current?.setData(regionGeometry, regionPlaces, markerMode, regionSelectedPlaceId);
+  }, [mapReady, markerMode, regionGeometry, regionPlaces, regionSelectedPlaceId]);
 
   useEffect(() => {
     if (!mapReady || !regionPicking) return;
@@ -681,7 +743,7 @@ export function TravelMapBoard({
       center: [center.longitude, center.latitude] as LngLatLike,
       offset: [-drawerWidth / 2, 0],
       duration: 700,
-      zoom: focusZoom === undefined ? undefined : isCompactMap() ? map.getMaxZoom() : Math.max(map.getZoom(), focusZoom),
+      zoom: focusZoom === undefined || isCompactMap() ? undefined : Math.max(map.getZoom(), focusZoom),
     });
   }, [center.latitude, center.longitude, focusZoom, resetRegionViewportTracking]);
 

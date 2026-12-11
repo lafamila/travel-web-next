@@ -8,8 +8,14 @@
   isolation: isolate;
 }
 
-.travel-map .maplibregl-marker.travel-marker-shell:is(:hover, :focus, :focus-visible) {
+.travel-map .maplibregl-marker.travel-marker-shell:focus-visible {
   z-index: 1200 !important;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .travel-map .maplibregl-marker.travel-marker-shell:hover {
+    z-index: 1200 !important;
+  }
 }
 
 .travel-marker-shell:focus-visible .travel-marker {
@@ -21,8 +27,7 @@
   overflow: visible;
 }
 
-.travel-marker--thumbnail,
-.travel-marker--thumbnail:hover {
+.travel-marker--thumbnail {
   position: relative;
   display: block;
   width: 44px;
@@ -112,8 +117,7 @@
   transform-origin: right center;
 }
 
-.travel-marker--category,
-.travel-marker--category:hover {
+.travel-marker--category {
   position: relative;
   display: grid;
   width: 32px;
@@ -172,17 +176,32 @@
   border-left: 1px solid #536168;
 }
 
-.travel-marker-shell:is(:hover, :focus, :focus-visible) .travel-marker:not(.travel-marker--draft) > .travel-marker__context {
+.travel-marker-shell:focus-visible .travel-marker:not(.travel-marker--draft) > .travel-marker__context {
   opacity: 1;
   visibility: visible;
 }
 
-.travel-marker-shell:is(:hover, :focus, :focus-visible) .travel-marker--thumbnail > .travel-marker__context {
+.travel-marker-shell:focus-visible .travel-marker--thumbnail > .travel-marker__context {
   transform: scaleX(1);
 }
 
-.travel-marker-shell:is(:hover, :focus, :focus-visible) .travel-marker--category > .travel-marker__context {
+.travel-marker-shell:focus-visible .travel-marker--category > .travel-marker__context {
   transform: translateX(calc(-50% + var(--travel-marker-context-shift-x, 0px))) translateY(0) scale(1);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .travel-marker-shell:hover .travel-marker:not(.travel-marker--draft) > .travel-marker__context {
+    opacity: 1;
+    visibility: visible;
+  }
+
+  .travel-marker-shell:hover .travel-marker--thumbnail > .travel-marker__context {
+    transform: scaleX(1);
+  }
+
+  .travel-marker-shell:hover .travel-marker--category > .travel-marker__context {
+    transform: translateX(calc(-50% + var(--travel-marker-context-shift-x, 0px))) translateY(0) scale(1);
+  }
 }
 
 .travel-marker__context-preview {

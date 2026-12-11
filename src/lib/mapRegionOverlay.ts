@@ -75,6 +75,7 @@ function candidateElement(
   index: number,
   mode: PlaceMarkerMode,
   offset: [number, number],
+  active: boolean,
   onClick: CandidateClickHandler,
 ) {
   const category = mapPlaceCategory(place.primaryType);
@@ -90,6 +91,7 @@ function candidateElement(
     detail: [place.address || place.areaName, rating].filter(Boolean).join(' · '),
     mode,
     offset,
+    active,
     rank: index + 1,
     rootClassName: 'travel-region-marker',
   });
@@ -111,6 +113,7 @@ export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: Candi
   let geometry: RegionGeometry | null = null;
   let places: TravelDiscoveredPlace[] = [];
   let markerMode: PlaceMarkerMode = 'thumbnail';
+  let selectedPlaceId: string | null = null;
   let markers: Marker[] = [];
   let disposed = false;
 
@@ -129,6 +132,7 @@ export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: Candi
         index,
         markerMode,
         offsets.get(place.id) ?? [0, 0],
+        selectedPlaceId === place.id,
         onCandidateClick,
       ),
       anchor: 'bottom',
@@ -150,10 +154,12 @@ export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: Candi
       nextGeometry: RegionGeometry | null,
       nextPlaces: TravelDiscoveredPlace[],
       nextMarkerMode: PlaceMarkerMode = 'thumbnail',
+      nextSelectedPlaceId: string | null = null,
     ) {
       geometry = nextGeometry;
       places = nextPlaces;
       markerMode = nextMarkerMode;
+      selectedPlaceId = nextSelectedPlaceId;
       if (!geometry) {
         removeMarkers();
         removeRegionLayers(map);
@@ -169,6 +175,7 @@ export function createMapRegionOverlay(map: MapLibreMap, onCandidateClick: Candi
       removeRegionLayers(map);
       geometry = null;
       places = [];
+      selectedPlaceId = null;
     },
   };
 }

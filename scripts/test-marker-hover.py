@@ -5,6 +5,7 @@ category-pin popups, verifies the fixed map anchor, and never reads user data.
 """
 
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -125,14 +126,22 @@ def wait_for_marker_stability(marker: Locator) -> None:
     }""")
 
 
-def assert_reveal_preserves_anchor(marker: Locator, interaction: str) -> None:
+def focus_with_keyboard(page: Page, marker: Locator) -> None:
+    for _ in range(200):
+        if marker.evaluate("element => element === document.activeElement"):
+            return
+        page.keyboard.press("Tab")
+    raise AssertionError("Marker was not reachable through keyboard tab navigation")
+
+
+def assert_reveal_preserves_anchor(page: Page, marker: Locator, interaction: str) -> None:
     context = marker.locator(".travel-marker__context")
     wait_for_marker_stability(marker)
     before = marker_metrics(marker)
     if interaction == "hover":
         marker.hover()
     else:
-        marker.focus()
+        focus_with_keyboard(page, marker)
         expect(marker).to_be_focused()
     expect(context).to_have_css("visibility", "visible")
     expect(context).to_have_css("opacity", "1")
@@ -177,11 +186,12 @@ def select_region(page: Page) -> None:
     expect(page.get_by_label("지역 추천 목록")).to_contain_text("추천 정원 카페", timeout=20_000)
 
 
-def toggle_marker_mode(page: Page) -> None:
+def toggle_marker_mode(page: Page, touch: bool = False) -> None:
     options = page.get_by_role("button", name="지도 옵션", exact=True)
     if options.get_attribute("aria-expanded") == "false":
-        options.click()
-    page.get_by_role("button", name="장소 마커 종류 표시").click()
+        options.tap() if touch else options.click()
+    toggle = page.get_by_role("button", name="장소 마커 종류 표시")
+    toggle.tap() if touch else toggle.click()
 
 
 def collapse_results(page: Page) -> None:
@@ -214,7 +224,7 @@ def run_marker_hover_test() -> None:
             "aria-description", "카페. 북마크됨. 서울 강남구 테헤란로 · 미방문"
         )
         expect(saved.locator(".travel-marker__context")).to_contain_text("서울 강남구 테헤란로 · 미방문")
-        assert_reveal_preserves_anchor(saved, "hover")
+        assert_reveal_preserves_anchor(page, saved, "hover")
         saved.evaluate("element => element.click()")
         expect(page.get_by_role("heading", name="저장 카페")).to_be_visible()
         page.get_by_role("button", name="장소 상세 닫기").click()
@@ -227,7 +237,7 @@ def run_marker_hover_test() -> None:
         expect(saved_preview).to_have_attribute(
             "data-src", "/place-placeholder.svg"
         )
-        assert_reveal_preserves_anchor(saved, "focus")
+        assert_reveal_preserves_anchor(page, saved, "focus")
         expect(saved_preview).to_have_attribute("src", "/place-placeholder.svg")
 
         jump_to_test_region(page)
@@ -241,7 +251,7 @@ def run_marker_hover_test() -> None:
         expect(recommended.locator(".travel-marker__context")).to_contain_text("카페")
         expect(recommended.locator(".travel-marker__bookmark")).to_have_count(0)
         expect(recommended.locator(".travel-marker__context")).to_contain_text("★ 4.6 (128)")
-        assert_reveal_preserves_anchor(recommended, "hover")
+        assert_reveal_preserves_anchor(page, recommended, "hover")
         expect(recommended_preview).to_have_attribute("src", "/place-placeholder.svg")
         page.screenshot(path=SCREENSHOT, full_page=True)
         recommended.evaluate("element => element.click()")
@@ -255,10 +265,125 @@ def run_marker_hover_test() -> None:
         expect(recommended.locator('.travel-marker__image--thumbnail img')).to_have_attribute(
             "src", "/place-placeholder.svg"
         )
-        assert_reveal_preserves_anchor(recommended, "focus")
+        assert_reveal_preserves_anchor(page, recommended, "focus")
 
         browser.close()
         print(f"Passed: marker hover/focus modes, fixed anchors, collision bounds, click actions ({SCREENSHOT})")
+
+
+def assert_touch_marker_is_compact(marker: Locator, mode: str) -> None:
+    expected_size = {"thumbnail": (44, 44), "category": (32, 42)}[mode]
+    metrics = marker.evaluate("""element => {
+      const root = element.getBoundingClientRect();
+      const context = element.querySelector('.travel-marker__context');
+      const style = getComputedStyle(context);
+      return {
+        width: root.width,
+        height: root.height,
+        contextVisibility: style.visibility,
+        contextOpacity: style.opacity,
+        contextPointerEvents: style.pointerEvents,
+      };
+    }""")
+    assert abs(metrics["width"] - expected_size[0]) < 1, metrics
+    assert abs(metrics["height"] - expected_size[1]) < 1, metrics
+    assert metrics["contextVisibility"] == "hidden", metrics
+    assert metrics["contextOpacity"] == "0", metrics
+    assert metrics["contextPointerEvents"] == "none", metrics
+
+
+def assert_marker_above_sheet(marker: Locator, page: Page) -> None:
+    marker.wait_for(state="visible")
+    page.wait_for_timeout(250)
+    bounds = marker.evaluate("""element => {
+      const marker = element.getBoundingClientRect();
+      const sheet = element.closest('.travel-workspace').querySelector('.travel-editor').getBoundingClientRect();
+      return {markerBottom: marker.bottom, sheetTop: sheet.top};
+    }""")
+    assert bounds["markerBottom"] <= bounds["sheetTop"] + 1, bounds
+
+
+def run_mobile_marker_touch_test() -> None:
+    with sync_playwright() as playwright:
+        browser = launch_map_browser(playwright)
+        context = browser.new_context(
+            viewport={"width": 390, "height": 844},
+            reduced_motion="reduce",
+            has_touch=True,
+            is_mobile=True,
+        )
+        page = context.new_page()
+        install_routes(page)
+        page.goto(ORIGIN, wait_until="domcontentloaded")
+        assert page.evaluate("matchMedia('(hover: none) and (pointer: coarse)').matches")
+
+        saved = page.locator('.travel-marker-shell[aria-label="저장 카페"]')
+        expect(saved).to_be_visible(timeout=20_000)
+        jump_to_test_region(page)
+        assert_touch_marker_is_compact(saved, "thumbnail")
+        saved.tap()
+        expect(page.get_by_label("장소 상세", exact=True)).to_be_visible(timeout=20_000)
+        expect(saved).to_have_attribute("aria-pressed", "true")
+        assert_touch_marker_is_compact(saved, "thumbnail")
+        assert_marker_above_sheet(saved, page)
+        page.get_by_role("button", name="장소 상세 뒤로").tap()
+        expect(saved).to_have_attribute("aria-pressed", "false")
+        expect(page.get_by_label("장소 상세", exact=True)).to_have_count(0)
+
+        toggle_marker_mode(page, touch=True)
+        expect(page.get_by_role("button", name="장소 마커 종류 표시")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        expect(saved.locator(".travel-marker--category")).to_have_count(1)
+        assert_touch_marker_is_compact(saved, "category")
+        saved.tap()
+        expect(page.get_by_label("장소 상세", exact=True)).to_be_visible(timeout=20_000)
+        expect(saved).to_have_attribute("aria-pressed", "true")
+        assert_touch_marker_is_compact(saved, "category")
+        assert_marker_above_sheet(saved, page)
+        page.get_by_role("button", name="장소 상세 뒤로").tap()
+        expect(saved).to_have_attribute("aria-pressed", "false")
+
+        jump_to_test_region(page)
+        select_region(page)
+        collapse_results(page)
+        recommended = page.locator(
+            '.travel-region-marker[data-region-place-id="recommended-marker"]'
+        )
+        expect(recommended).to_be_visible(timeout=20_000)
+        expect(recommended.locator(".travel-region-marker__rank")).to_have_text("1")
+        expect(recommended.locator(".travel-marker--category")).to_have_count(1)
+        assert_touch_marker_is_compact(recommended, "category")
+        recommended.tap()
+        expect(page.get_by_label("장소 상세", exact=True)).to_be_visible()
+        expect(page.get_by_role("button", name="검색으로 돌아가기")).to_be_visible()
+        expect(recommended).to_have_attribute("aria-pressed", "true")
+        expect(recommended.locator(".travel-marker--active")).to_have_count(1)
+        expect(recommended.locator(".travel-region-marker__rank")).to_have_text("1")
+        assert_touch_marker_is_compact(recommended, "category")
+        assert_marker_above_sheet(recommended, page)
+        page.get_by_role("button", name="검색으로 돌아가기").tap()
+        expect(recommended).to_have_attribute("aria-pressed", "false")
+        expect(page.locator(".travel-workspace")).not_to_have_class(re.compile(r"\bhas-editor\b"))
+
+        toggle_marker_mode(page, touch=True)
+        expect(page.get_by_role("button", name="장소 마커 종류 표시")).to_have_attribute(
+            "aria-pressed", "false"
+        )
+        expect(recommended.locator(".travel-marker--thumbnail")).to_have_count(1)
+        expect(saved.locator(".travel-marker--thumbnail")).to_have_count(1)
+        assert_touch_marker_is_compact(recommended, "thumbnail")
+        recommended.tap()
+        expect(page.get_by_role("button", name="검색으로 돌아가기")).to_be_visible()
+        expect(recommended).to_have_attribute("aria-pressed", "true")
+        assert_touch_marker_is_compact(recommended, "thumbnail")
+        assert_marker_above_sheet(recommended, page)
+        page.get_by_role("button", name="검색으로 돌아가기").tap()
+        expect(recommended).to_have_attribute("aria-pressed", "false")
+
+        context.close()
+        browser.close()
+        print("Passed: coarse-pointer saved/recommended marker taps, selected states, modes, sheet bounds, and back actions")
 
 
 def run_isolated_marker_test() -> None:
@@ -356,7 +481,7 @@ def run_isolated_marker_test() -> None:
             expect(saved.locator('.travel-marker__image--thumbnail img')).to_have_attribute(
                 "src", "/place-placeholder.svg"
             )
-            assert_reveal_preserves_anchor(saved, "hover")
+            assert_reveal_preserves_anchor(page, saved, "hover")
             expect(saved.locator(".travel-marker--align-left")).to_have_count(1)
             expect(saved.locator(".travel-marker__bookmark")).to_have_count(1)
             expect(saved).to_have_attribute(
@@ -385,7 +510,7 @@ def run_isolated_marker_test() -> None:
             expect(preview).to_have_attribute("data-src", "/qa-preview.svg")
             assert preview_requests == []
             with page.expect_request("**/qa-preview.svg"):
-                assert_reveal_preserves_anchor(recommended, "focus")
+                assert_reveal_preserves_anchor(page, recommended, "focus")
             expect(preview).to_have_attribute("src", "/qa-preview.svg")
             assert preview_requests == ["/qa-preview.svg"]
             expect(recommended.locator(".travel-marker--align-bottom")).to_have_count(1)
@@ -405,3 +530,4 @@ if __name__ == "__main__":
         run_isolated_marker_test()
     else:
         run_marker_hover_test()
+        run_mobile_marker_touch_test()

@@ -39,10 +39,22 @@
   pointer-events: none;
 }
 
-.travel-region-marker:is(:hover, :focus-visible) {
+.travel-region-marker:focus-visible,
+.travel-region-marker[aria-pressed="true"] {
   z-index: 1000;
 }
 
-.travel-region-marker:is(:hover, :focus-visible) .travel-region-marker__rank {
+.travel-region-marker:focus-visible .travel-region-marker__rank,
+.travel-region-marker[aria-pressed="true"] .travel-region-marker__rank {
   background: #276f5f;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .travel-region-marker:hover {
+    z-index: 1000;
+  }
+
+  .travel-region-marker:hover .travel-region-marker__rank {
+    background: #276f5f;
+  }
 }

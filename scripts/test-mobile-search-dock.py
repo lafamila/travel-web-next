@@ -36,7 +36,7 @@ def run_mobile(test) -> None:
     fixture = DockFixture()
     with sync_playwright() as playwright:
         browser = launch_map_browser(playwright)
-        page = browser.new_page(viewport=VIEWPORT, reduced_motion="reduce")
+        page = browser.new_page(viewport=VIEWPORT, has_touch=True, is_mobile=True, reduced_motion="reduce")
         open_page(page, fixture)
         test(page, fixture)
         browser.close()
@@ -57,13 +57,20 @@ def wait_for_place_read(page: Page, fixture, count: int) -> None:
     raise AssertionError(f"Expected {count} place reads, got {len(fixture.place_reads)}")
 
 
-def test_focus_opens_existing_saved_places_and_zooms_each_new_sheet_session() -> None:
+def test_search_and_saved_detail_preserve_manual_zoom() -> None:
     def verify(page: Page, fixture) -> None:
         expect(place_results(page)).to_have_count(0)
         expect(page.locator("button.travel-marker-shell")).to_have_count(len(SAVED_PLACES), timeout=20_000)
         reads_before = len(fixture.place_reads)
 
+        assert abs(map_zoom(page) - 14) < 0.2
+        page.get_by_role("button", name="지도 확대").click()
+        page.wait_for_timeout(250)
+        manual_zoom = map_zoom(page)
+        assert abs(manual_zoom - 15) < 0.2
+
         open_saved_sheet(page)
+        assert abs(map_zoom(page) - manual_zoom) < 0.2, "Search focus changed the chosen zoom"
         assert len(fixture.place_reads) == reads_before, "Focus performed a bounded place fetch"
         search = saved_search_input(page)
 
@@ -82,11 +89,7 @@ def test_focus_opens_existing_saved_places_and_zooms_each_new_sheet_session() ->
         run_area_search(page)
         wait_for_place_read(page, fixture, reads_before + 4)
         assert "sw_lat=" in fixture.place_reads[-1], "Explicit area search lost its bounded scope"
-        for _ in range(20):
-            if map_zoom(page) >= 21.9:
-                break
-            page.wait_for_timeout(100)
-        assert map_zoom(page) >= 21.9
+        assert abs(map_zoom(page) - manual_zoom) < 0.2, "Search submission changed the chosen zoom"
 
         track = result_carousel(page)
         layout = track.evaluate("""element => ({
@@ -105,22 +108,44 @@ def test_focus_opens_existing_saved_places_and_zooms_each_new_sheet_session() ->
         track_box = track.bounding_box()
         assert controls["y"] + controls["height"] <= track_box["y"] + 1
 
-        page.get_by_role("button", name="지도 축소").click()
-        page.wait_for_timeout(250)
-        zoom_after_manual_change = map_zoom(page)
-        saved_search_input(page).fill("입력 중")
-        saved_search_input(page).focus()
-        page.wait_for_timeout(250)
-        assert abs(map_zoom(page) - zoom_after_manual_change) < 0.2, "Focus while open forced max zoom"
-
         page.get_by_role("button", name="검색 결과 접기").click()
         saved_search_input(page).focus()
-        for _ in range(20):
-            if map_zoom(page) >= 21.9:
-                break
-            page.wait_for_timeout(100)
-        assert map_zoom(page) >= 21.9, "A new sheet session did not restore max zoom"
+        page.wait_for_timeout(250)
+        assert abs(map_zoom(page) - manual_zoom) < 0.2, "A new sheet session changed the chosen zoom"
 
+        place_results(page).first.click()
+        expect(page.get_by_label("장소 상세", exact=True)).to_be_visible(timeout=20_000)
+        page.wait_for_timeout(250)
+        assert abs(map_zoom(page) - manual_zoom) < 0.2, "Opening a saved detail changed the chosen zoom"
+        page.get_by_role("button", name="장소 상세 뒤로").click()
+        page.wait_for_timeout(250)
+        assert abs(map_zoom(page) - manual_zoom) < 0.2, "Closing a saved detail changed the chosen zoom"
+
+    run_mobile(verify)
+
+
+def test_two_finger_pinch_persists_across_search() -> None:
+    def verify(page: Page, _fixture) -> None:
+        expect(page.locator("button.travel-marker-shell").first).to_be_attached()
+        session = page.context.new_cdp_session(page)
+        initial = map_zoom(page)
+        def fingers(radius):
+            return [{"x": 180 - radius, "y": 300, "id": 1}, {"x": 180 + radius, "y": 300, "id": 2}]
+        def touch(kind, points):
+            session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+        touch("touchStart", fingers(25)[:1])
+        touch("touchStart", fingers(25))
+        for radius in (30, 40, 50, 60, 70):
+            touch("touchMove", fingers(radius))
+            page.wait_for_timeout(65)
+        page.wait_for_timeout(200)
+        touch("touchEnd", [])
+        page.wait_for_timeout(500)
+        chosen = map_zoom(page)
+        assert chosen > initial + 0.5, (initial, chosen)
+        open_saved_sheet(page)
+        page.wait_for_timeout(300)
+        assert abs(map_zoom(page) - chosen) < 0.05
     run_mobile(verify)
 
 
@@ -157,6 +182,9 @@ def test_saved_result_detail_back_preserves_query_results_and_scroll() -> None:
 
 def test_mobile_discovery_rows_are_detail_actions() -> None:
     def verify(page: Page, _fixture) -> None:
+        page.get_by_role("button", name="지도 축소").click()
+        page.wait_for_timeout(250)
+        manual_zoom = map_zoom(page)
         page.get_by_role("button", name="새 장소 찾기").click()
         search = page.get_by_role("textbox", name="지도 장소 검색")
         search.focus()
@@ -168,11 +196,20 @@ def test_mobile_discovery_rows_are_detail_actions() -> None:
             expect(page.get_by_role("button", name=f"{name} 등록")).to_have_count(0)
         expect(result_carousel(page).locator(".travel-row-end")).to_have_count(0)
 
+        place_results(page).first.click()
+        expect(page.get_by_label("장소 상세", exact=True)).to_be_visible(timeout=20_000)
+        page.wait_for_timeout(250)
+        assert abs(map_zoom(page) - manual_zoom) < 0.2, "Opening a discovery detail changed the chosen zoom"
+        page.get_by_role("button", name="검색으로 돌아가기").click()
+        page.wait_for_timeout(250)
+        assert abs(map_zoom(page) - manual_zoom) < 0.2, "Closing a discovery detail changed the chosen zoom"
+
     run_mobile(verify)
 
 
 if __name__ == "__main__":
-    test_focus_opens_existing_saved_places_and_zooms_each_new_sheet_session()
+    test_two_finger_pinch_persists_across_search()
+    test_search_and_saved_detail_preserve_manual_zoom()
     test_saved_result_detail_back_preserves_query_results_and_scroll()
     test_mobile_discovery_rows_are_detail_actions()
-    print("Passed: mobile focus sheet, session zoom, vertical rows, back-state, paging, and discovery detail actions")
+    print("Passed: mobile zoom preservation, focus sheet, vertical rows, back-state, paging, and discovery detail actions")

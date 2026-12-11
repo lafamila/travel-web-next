@@ -164,11 +164,12 @@ body {
 .travel-marker-shell:focus-visible .travel-marker__label { opacity: 1; translate: 0 -4px; }
 .travel-marker--active { box-shadow: 0 0 0 2px #2d7160, 0 3px 10px #14283255; }
 .travel-marker--draft { background: #246456; }
-.travel-marker--category,
-.travel-marker--category:hover { height: 42px; border: 0; transform: none; background: transparent; box-shadow: none; }
+.travel-marker--category { height: 42px; border: 0; transform: none; background: transparent; box-shadow: none; }
 .travel-marker__pin { width: 32px; height: 42px; overflow: visible; pointer-events: none; }
 .travel-marker__shape { fill: var(--marker-category, #4e5e68); stroke: #fff; stroke-width: 2; stroke-linejoin: round; filter: drop-shadow(0 2px 3px #14283260); }
-.travel-marker--category:hover .travel-marker__shape { filter: brightness(1.12) drop-shadow(0 2px 3px #14283280); }
+@media (hover: hover) and (pointer: fine) {
+  .travel-marker--category:hover .travel-marker__shape { filter: brightness(1.12) drop-shadow(0 2px 3px #14283280); }
+}
 .travel-marker--category:is(.travel-marker--active, .travel-marker--multi) .travel-marker__shape { stroke: #a5f1de; stroke-width: 2.5; }
 .travel-marker__leader { stroke: #314752; stroke-width: 1.3; }
 .travel-marker__location { fill: #314752; stroke: #fff; stroke-width: 1; }
