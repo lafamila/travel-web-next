@@ -2,14 +2,16 @@
 
 import { useState } from 'react';
 import { ChevronLeft, Clock3, Globe, LoaderCircle, LockKeyhole, MapPin, Plus, Star } from 'lucide-react';
-import type { TravelDiscoveredPlace, TravelVisibility } from '@/lib/types';
+import type { TravelDiscoveredPlace, TravelMapProvider, TravelVisibility } from '@/lib/types';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
 import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
 import { PlacePhotoStrip } from './PlacePhotoStrip';
 
 export type PreviewPlace = Pick<TravelDiscoveredPlace,
   'name' | 'latitude' | 'longitude' | 'address' | 'primaryType' | 'coverImageUrl' |
-  'thumbnailUrl' | 'areaName' | 'rating' | 'reviewCount'> & { openingHours?: string | null };
+  'thumbnailUrl' | 'areaName' | 'rating' | 'reviewCount'> & {
+    id?: string; provider?: TravelMapProvider; sourcePlaceId?: string | null; openingHours?: string | null;
+  };
 
 export function CandidatePreview({ place, saving, saveError, onSave, onBack, onPhoto }: {
   place: PreviewPlace; saving: boolean; saveError: string | null; onSave: (visibility: TravelVisibility) => void;

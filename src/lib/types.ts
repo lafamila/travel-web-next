@@ -75,6 +75,8 @@ export interface TravelReviewInterface {
 
 export interface TravelPlaceInterface {
   id: string;
+  sourceProvider?: TravelPlaceSource | null;
+  sourcePlaceId?: string | null;
   category: TravelPlaceCategory;
   expectation: TravelPlaceExpectation;
   name: string;
@@ -132,6 +134,8 @@ export interface TravelCourseInterface {
 }
 
 export interface TravelPlaceRequestInterface {
+  sourceProvider?: TravelPlaceSource | null;
+  sourcePlaceId?: string | null;
   name: string;
   category: TravelPlaceCategory;
   expectation: TravelPlaceExpectation;
@@ -213,6 +217,7 @@ export interface TravelCourseImportPayloadInterface {
 }
 
 export type TravelMapProvider = "google" | "kakao" | "naver";
+export type TravelPlaceSource = TravelMapProvider | "nol" | "photon";
 export type DiscoveryProvider = "nol" | "photon";
 
 export interface TravelDiscoveredPlace {

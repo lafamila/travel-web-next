@@ -74,7 +74,6 @@ import type {
   DiscoveryProvider,
   TravelDiscoveredPlace,
   TravelAccountInterface,
-  TravelMapLinkResolutionInterface,
   TravelPlaceCategory,
   TravelPlaceExpectation,
   TravelPlaceInterface,
@@ -85,6 +84,7 @@ import type {
 import { Button } from '@/components/ui/Button';
 import { TagEditor } from '@/components/ui/TagEditor';
 import { useAuth } from '@/contexts/AuthContext';
+import { findOwnPlace, placeIdentity } from '@/lib/placeIdentity';
 import { TRAVEL_PLACE_CATEGORIES } from '@/lib/travelOptions';
 import { mapPlaceCategory } from '@/lib/mapPlaceMarker';
 import { containsAdminPoint, regionMemoTarget, type RegionSelectionMode } from '@/lib/mapAdminSelection';
@@ -130,17 +130,6 @@ function isSupportedMapLink(value: string) {
   }
 }
 
-function normalizePlaceName(value: string) {
-  return value.toLocaleLowerCase('ko-KR').replace(/[^\p{L}\p{N}]/gu, '');
-}
-
-function ownPlaceAtCandidate(places: TravelPlaceInterface[], candidate: PreviewPlace, accountId: string) {
-  const name = normalizePlaceName(candidate.name) || candidate.name;
-  return places.find(place => place.ownerAccountId === accountId
-    && (normalizePlaceName(place.name) || place.name) === name
-    && Math.hypot((place.latitude - candidate.latitude) * 111_000,
-      (place.longitude - candidate.longitude) * 111_000 * Math.cos(candidate.latitude * Math.PI / 180)) <= 50);
-}
 
 const REGION_FETCH_TIME_FORMAT = new Intl.DateTimeFormat('ko-KR', {
   dateStyle: 'short',
@@ -301,10 +290,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
   const restoreSavedResultScroll = useRef(false);
   const [resultScroll, setResultScroll] = useState({ previous: false, next: false });
   const [deletedPlacesOpen, setDeletedPlacesOpen] = useState(false);
-  const [duplicatePrompt, setDuplicatePrompt] = useState<{
-    existingName: string;
-    resolved: TravelMapLinkResolutionInterface;
-  } | null>(null);
+  const draftSource = useRef<ReturnType<typeof placeIdentity>>(undefined);
   const [draftPosition, setDraftPosition] = useState<{
     latitude: number;
     longitude: number;
@@ -570,6 +556,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
   const openCreateEditor = (coords: { latitude: number; longitude: number }) => {
     if (isCompactMap()) return false;
     if (!canReplacePhotoDraft()) return false;
+    draftSource.current = undefined;
     setPreviewPlace(null);
     editorSession.current++;
     setPicking(false);
@@ -585,12 +572,13 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
     return true;
   };
 
-  const openResolvedCreateEditor = (resolved: PreviewPlace) => {
-    const stored = isCompactMap() && user ? ownPlaceAtCandidate(places, resolved, user.id) : undefined;
+  const openResolvedCreateEditor = (resolved: PreviewPlace, candidates = places) => {
+    const stored = user ? findOwnPlace(candidates, resolved, user.id) : undefined;
     if (stored) { void openEditEditor(stored.id); return true; }
     if (!canReplacePhotoDraft()) return false;
     editorSession.current++;
     addressLookup.reset();
+    draftSource.current = placeIdentity(resolved);
     if (isCompactMap()) {
       setEditorMode(null);
       setPlaceEditActive(false);
@@ -698,7 +686,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
     setReviewComposerOpen(false);
     setNewPlaceFiles([]);
     setPendingPastedPlaceFiles([]);
-    setDuplicatePrompt(null);
+    draftSource.current = undefined;
     return true;
   };
 
@@ -711,11 +699,12 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
     setQuickSaveError(null);
     try {
       // A fresh lookup also resolves an earlier POST whose response never reached the phone.
-      const matches = await getTravelPlaces(undefined, candidate.name);
+      const matches = await getTravelPlaces();
       if (session !== editorSession.current) return;
-      const existing = ownPlaceAtCandidate(matches, candidate, user.id);
+      const existing = findOwnPlace(matches, candidate, user.id);
       const photo = candidate.coverImageUrl || candidate.thumbnailUrl;
       const saved = existing ?? await createTravelPlace({
+        ...placeIdentity(candidate),
         name: candidate.name, latitude: candidate.latitude, longitude: candidate.longitude,
         category: mapPlaceCategory(candidate.primaryType), address: candidate.address || undefined,
         openingHours: candidate.openingHours || undefined, expectation: 'ordinary', visibility,
@@ -815,34 +804,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
         if (!freshPlaces) return;
         setPlacePage(1);
 
-        // Duplicate check: 50m radius (coordinates only, name can differ)
-        const duplicate = isCompactMap() && user ? ownPlaceAtCandidate(freshPlaces, resolved, user.id) : freshPlaces
-          .map((place) => {
-            const dLat = (place.latitude - coords.latitude) * 111_000;
-            const dLng =
-              (place.longitude - coords.longitude) *
-              111_000 *
-              Math.cos(coords.latitude * (Math.PI / 180));
-            const distance = Math.sqrt(dLat * dLat + dLng * dLng);
-            return { place, distance };
-          })
-          .filter(({ place, distance }) => {
-            const sameName = normalizePlaceName(place.name) === normalizePlaceName(resolved.name);
-            return distance <= 50 || (sameName && distance <= 150);
-          })
-          .sort((left, right) => left.distance - right.distance)[0]?.place;
-
-        if (duplicate) {
-          const opened = await openEditEditor(duplicate.id);
-          if (opened && !isCompactMap()) {
-            setDuplicatePrompt({
-              existingName: duplicate.name,
-              resolved,
-            });
-          }
-        } else {
-          openResolvedCreateEditor(resolved);
-        }
+        openResolvedCreateEditor(resolved, freshPlaces);
       } catch (err) {
         setError(
           err instanceof Error ? err.message : '지도 링크를 처리하지 못했습니다.',
@@ -1196,6 +1158,7 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
         null;
 
       const payload: TravelPlaceRequestInterface = {
+        ...(saveMode === 'create' ? draftSource.current : undefined),
         name: placeForm.name,
         category: placeForm.category,
         expectation: placeForm.expectation,
@@ -2271,38 +2234,6 @@ export function TravelPlanner({ ownerFilter, onClearOwnerFilter, onFriendsClick,
         />
       ) : null}
 
-      {duplicatePrompt && !compactMap ? (
-        <div
-          className="fixed inset-0 z-[160] grid place-items-center bg-black/72 p-4 backdrop-blur-sm"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="duplicate-place-title"
-        >
-          <section className="w-full max-w-md rounded-md border border-white/12 bg-[#18232c] p-4 shadow-xl">
-            <h2 id="duplicate-place-title" className="mt-2 text-lg font-semibold text-white">
-              {duplicatePrompt.existingName}
-            </h2>
-            <p className="mt-3 text-sm leading-6 text-white/65">
-              이미 존재하는 장소입니다. 새로운 장소로 추가하시겠습니까?
-            </p>
-            <div className="mt-5 flex justify-end gap-2">
-              <Button variant="ghost" className="border border-white/10 text-white/70 hover:bg-white/5" onClick={() => setDuplicatePrompt(null)}>
-                아니요
-              </Button>
-              <Button
-                variant="secondary"
-                onClick={() => {
-                  const { resolved } = duplicatePrompt;
-                  setDuplicatePrompt(null);
-                  openResolvedCreateEditor(resolved);
-                }}
-              >
-                예, 새 장소로 추가
-              </Button>
-            </div>
-          </section>
-        </div>
-      ) : null}
     </div>
   );
 }
